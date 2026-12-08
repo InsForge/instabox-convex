@@ -25,7 +25,11 @@ submit at https://www.convex.dev/components/submit (public repo + npm package re
 | npm package | `@instabox-sh/convex` |
 | Repository | https://github.com/InsForge/instabox-convex |
 | Category | Sandboxes |
-| Short description | Give every user, job or agent in your Convex app its own instabox sandbox: a cloud Linux machine that pauses when idle, with reactive state, retry-safe create, exec, background jobs, files, public ports and a live desktop link. |
+| Short description | Give every user, job or agent in your Convex app its own instabox sandbox, a cloud Linux machine that pauses when idle. Run commands, move files and open ports from Convex actions, and follow each sandbox's state in a reactive Convex table. |
+
+The directory page shows the part of `README.md` between the
+`<!-- START: Include on https://convex.dev/components -->` and `<!-- END: ... -->` comments (the convention of
+Convex's component template). Keep install and usage inside them, and development notes after.
 
 The other entries in the category (Daytona, E2B, Boat, Freestyle, boxd, Tenki, Orgo) were each submitted by
 their vendor.
