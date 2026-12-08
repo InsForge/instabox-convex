@@ -39,7 +39,7 @@ The page is meant to be public, so the backend limits what a visitor can do:
   before each create, so visitors who click at the same moment cannot pass the cap together.
 - A visitor has at most two sandboxes: theirs and its fork.
 - A command can be 2,000 characters and run 30 seconds. The page gets the last 20,000 characters of its output.
-- A sandbox pauses after 2 idle minutes.
+- A sandbox pauses after 5 idle minutes, the least instabox allows.
 
 Not limited here: what a sandbox does on the network, and how many anonymous sign-ins one person makes. The cap
 bounds the cost; add a password or a rate limit before you share the link widely.

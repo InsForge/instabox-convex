@@ -14,8 +14,8 @@ const MAX_OUTPUT_CHARS = 20_000;
 const PREVIEW_PORT = 8000;
 
 const options = {
-  // Pause after 2 idle minutes; a resume brings it back as it was.
-  autoSuspendAfterSeconds: 120,
+  // Pause after 5 idle minutes (instabox's least); a resume brings it back as it was.
+  autoSuspendAfterSeconds: 300,
   // instabox deletes it on its own 2 minutes after the demo's sweep should have: a safety net.
   deleteAfterSeconds: LIFETIME_MS / 1000 + 120,
   metadata: { app: "convex-demo" },
@@ -53,6 +53,7 @@ export const mine = query({
       .collect();
     return records
       .filter((record) => record.state !== "deleted")
+      .sort((a, b) => (a.key === "main" ? -1 : b.key === "main" ? 1 : 0))
       .map((record) => ({
         ...record,
         expiresAt: slots.find((slot) => slot.key === record.key)?.expiresAt ?? null,

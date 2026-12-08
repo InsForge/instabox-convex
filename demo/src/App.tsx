@@ -26,7 +26,7 @@ const sandboxes = useQuery(api.box.mine);`,
   ownerId, // from ctx.auth
   key: "main",
   options: {
-    autoSuspendAfterSeconds: 120,
+    autoSuspendAfterSeconds: 300,
     deleteAfterSeconds: 720,
   },
 });
@@ -39,7 +39,8 @@ const sandboxes = useQuery(api.box.mine);`,
   command,
   timeoutSeconds: 30,
 });
-// -> { exitCode, stdout, stderr, timedOut, truncated }`,
+// -> { exitCode, stdout, stderr,
+//      timedOut, truncated }`,
   serve: `await instabox.writeFile(ctx, {
   ownerId, key, path: "site/index.html", content,
 });
@@ -263,7 +264,7 @@ export function App() {
         </div>
       </main>
       <footer>
-        Sandboxes here live 10 minutes and pause after 2 idle minutes. The source of this page is in{" "}
+        Sandboxes here live 10 minutes and pause after 5 idle minutes. The source of this page is in{" "}
         <a href="https://github.com/InsForge/instabox-convex/tree/main/demo">demo/</a>.
       </footer>
     </div>
