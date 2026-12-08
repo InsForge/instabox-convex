@@ -2,7 +2,7 @@
 import { createTool, type ToolCtx } from "@convex-dev/agent";
 import { jsonSchema, type ToolSet } from "ai";
 import type { Instabox, SandboxRef } from "./index.js";
-import { enabledTools, runTool, TOOL_SPECS, type ToolInputs, type ToolName, type ToolSettings } from "./tools.js";
+import { checkSettings, enabledTools, runTool, TOOL_SPECS, type ToolInputs, type ToolName, type ToolSettings } from "./tools.js";
 
 export type { ToolName, ToolSettings, CreateOptions } from "./tools.js";
 
@@ -68,6 +68,7 @@ export function createAgentTools<Ctx extends ToolCtx = ToolCtx>(
         await runTool(name, instabox, ctx, await sandboxOf(options, ctx), input, options),
     });
   };
+  checkSettings(options);
   const tools: ToolSet = {};
   for (const name of enabledTools(options.tools)) tools[name] = make(name);
   return tools;

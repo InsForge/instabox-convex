@@ -58,7 +58,8 @@ const POLL_MS = 1_000;
 /** Keep the end of command output: errors and results are usually there. */
 export function keepEnd(text: string, max: number): string {
   if (text.length <= max) return text;
-  return `[first ${text.length - max} characters cut]\n${text.slice(-max)}`;
+  // Not slice(-max): slice(-0) is the whole text.
+  return `[first ${text.length - max} characters cut]\n${text.slice(text.length - max)}`;
 }
 
 /**
@@ -248,6 +249,23 @@ export const TOOL_SPECS: { [K in ToolName]: Spec<ToolInputs[K]> } = {
     },
   },
 };
+
+/** Throw at setup on a setting that would defeat its own limit (0 or a negative output budget, say). */
+export function checkSettings(settings: ToolSettings): void {
+  const { maxOutputChars, commandTimeoutSeconds, readyTimeoutSeconds } = settings;
+  if (maxOutputChars !== undefined && !(Number.isInteger(maxOutputChars) && maxOutputChars > 0)) {
+    throw new RangeError(`instabox tools: maxOutputChars must be a whole number above 0, not ${maxOutputChars}`);
+  }
+  if (
+    commandTimeoutSeconds !== undefined &&
+    !(Number.isInteger(commandTimeoutSeconds) && commandTimeoutSeconds >= 1 && commandTimeoutSeconds <= 600)
+  ) {
+    throw new RangeError(`instabox tools: commandTimeoutSeconds must be a whole number from 1 to 600, not ${commandTimeoutSeconds}`);
+  }
+  if (readyTimeoutSeconds !== undefined && !(Number.isFinite(readyTimeoutSeconds) && readyTimeoutSeconds > 0)) {
+    throw new RangeError(`instabox tools: readyTimeoutSeconds must be above 0, not ${readyTimeoutSeconds}`);
+  }
+}
 
 /** The tools to make: all of them, or the ones `tools` turns on. */
 export function enabledTools(tools: Partial<Record<ToolName, unknown>> | undefined): ToolName[] {

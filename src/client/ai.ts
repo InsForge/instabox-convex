@@ -2,7 +2,7 @@
 import { jsonSchema, tool, type ToolSet } from "ai";
 import type { GenericActionCtx, GenericDataModel } from "convex/server";
 import type { Instabox, SandboxRef } from "./index.js";
-import { enabledTools, runTool, TOOL_SPECS, type ToolInputs, type ToolName, type ToolSettings } from "./tools.js";
+import { checkSettings, enabledTools, runTool, TOOL_SPECS, type ToolInputs, type ToolName, type ToolSettings } from "./tools.js";
 
 export type { ToolName, ToolSettings, CreateOptions } from "./tools.js";
 
@@ -35,6 +35,7 @@ export function createAiSdkTools(instabox: Instabox, ctx: ActionCtx, options: Ai
       inputSchema: jsonSchema<ToolInputs[K]>(TOOL_SPECS[name].schema),
       execute: async (input: ToolInputs[K]) => await runTool(name, instabox, ctx, ref, input, options),
     });
+  checkSettings(options);
   const tools: ToolSet = {};
   for (const name of enabledTools(options.tools)) tools[name] = make(name);
   return tools;

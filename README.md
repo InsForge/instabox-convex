@@ -174,7 +174,8 @@ const { text } = await generateText({ model, tools, prompt, stopWhen: stepCountI
 
 Both take the same settings: `tools` (which tools; default all), `create` (`create`'s options for a new
 sandbox), `commandTimeoutSeconds`, `maxOutputChars`, `portAccess` (`private` or `public`) and
-`readyTimeoutSeconds`.
+`readyTimeoutSeconds`. A setting out of range (such as `maxOutputChars: 0`, or a `commandTimeoutSeconds` over
+600) throws when the tools are made.
 
 The model runs any command it likes in its sandbox. Give the sandbox no secrets it should not have (the
 default: no Vault items), and set `needsApproval` on tools that need a person's OK.

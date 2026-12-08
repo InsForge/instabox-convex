@@ -113,6 +113,13 @@ describe("agent tools", () => {
     expect(await drive(t, run(tools, "readFile", { path: "notes.txt" }))).toBe("shi\n[last 5 characters cut]");
     expect(keepEnd("abcdef", 2)).toBe("[first 4 characters cut]\nef");
     expect(keepStart("ab", 2)).toBe("ab");
+    expect(keepEnd("abc", 0)).toBe("[first 3 characters cut]\n");
+
+    // A setting that would defeat its own limit is refused when the tools are made.
+    for (const bad of [{ maxOutputChars: 0 }, { maxOutputChars: -5 }, { maxOutputChars: Infinity }, { commandTimeoutSeconds: 601 }, { readyTimeoutSeconds: 0 }]) {
+      expect(() => createAiSdkTools(instabox, ctx, { ...owner, ...bad })).toThrow(RangeError);
+      expect(() => createAgentTools(instabox, { ownerId: "user-1", ...bad })).toThrow(RangeError);
+    }
 
     // stdout and stderr share one budget: both long, half each; one short, the other gets the rest.
     const long = "x".repeat(30);
