@@ -59,12 +59,19 @@ export const unpublishPort = action({
 /**
  * A short-lived link to the sandbox's desktop (templates with one, such as the default agent-browser).
  * Anyone with the link can open it or embed it in an iframe without signing in. View-only by default.
+ * It starts the desktop first: a link to a desktop that is not running only shows "Connecting...".
  */
 export const desktopLink = action({
   args: { ...identity, viewOnly: v.optional(v.boolean()), ttlSeconds: v.optional(v.number()) },
   returns: v.object({ url: v.string(), expiresAt: v.string() }),
   handler: async (ctx, args) => {
     const { sandboxId } = await requireLinked(ctx, args.ownerId, args.key);
+    // Starting a running desktop changes nothing. instabox answers a hint when there is nothing to start
+    // (the desktop is not installed, still installing, or failed to install): start never installs.
+    const desktop = await api<{ hint?: string }>("POST", machinePath(sandboxId, "/desktop"), {
+      body: { action: "start" },
+    });
+    if (desktop.hint) throw new Error(`The sandbox's desktop did not start. ${desktop.hint}`);
     const r = await api<{ url: string; expiresAt: string }>("POST", machinePath(sandboxId, "/desktop/stream"), {
       body: { viewOnly: args.viewOnly ?? true, ttlSeconds: args.ttlSeconds },
       headers: { "Idempotency-Key": crypto.randomUUID() },

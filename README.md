@@ -104,7 +104,7 @@ Every call names a sandbox by `{ ownerId, key }`, except `list`, which takes `{ 
 | `writeFile({ path, content, encoding?, mode? })` | `content` is `utf8` (default) or `base64`. Missing parent directories are made. |
 | `listFiles({ path? })` | List a directory (default HOME). |
 | `publishPort({ port, access?, rotateToken? })`, `unpublishPort({ port })` | An HTTPS URL for a port. `public` (default), or `private`: `tokenUrl` is the link to share, returned when the token is made or rotated (`rotateToken`). |
-| `desktopLink({ viewOnly?, ttlSeconds? })` | A short-lived link to watch (or use) the sandbox's desktop. Open it or put it in an iframe; no sign-in needed. |
+| `desktopLink({ viewOnly?, ttlSeconds? })` | A short-lived link to watch (or use) the sandbox's desktop. Open it or put it in an iframe; no sign-in needed. It starts the desktop first. |
 
 A file path is absolute, or relative to HOME (`/data/home`).
 

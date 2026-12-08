@@ -23,6 +23,7 @@ function fakeInstabox() {
     ready: false,
     operationId: null as string | null,
     final: { state: "running", ready: true },
+    desktopInstalled: true,
   };
   let ops = 0;
   let refuse: { status: number; code: string } | null = null;
@@ -165,6 +166,12 @@ function fakeInstabox() {
         return json({ ...port, access, token: "ibp_t", tokenUrl: `${port.url}/?_token=ibp_t` }, 201);
       }
       return json({ ...port, access: "public" }, 201);
+    }
+    if (method === "POST" && path === `/v1/machines/${ID}/desktop`) {
+      if (!box.desktopInstalled) {
+        return json({ installed: false, running: false, hint: "The desktop is not installed, and start does not install it." });
+      }
+      return json({ installed: true, running: true, controller: "agent" });
     }
     if (method === "POST" && path === `/v1/machines/${ID}/desktop/stream`) {
       return json({ url: "https://dashboard.instabox.sh/desktop/m#token=t", expiresAt: "2026-12-07T01:00:00Z" });
@@ -529,6 +536,21 @@ describe("instabox component", () => {
     expect(calls.at(-1)?.body).toEqual({ port: 8000, access: "private", rotateToken: true });
     await expect(t.action(api.access.unpublishPort, { ...owner, port: 8000.5 })).rejects.toThrow(/Not a port/);
     expect(await t.action(api.access.desktopLink, { ...owner })).toMatchObject({ url: expect.stringContaining("#token=") });
+    // The desktop is started first: a link to a stopped one only shows "Connecting...".
+    expect(calls.slice(-2).map((call) => `${call.method} ${call.path}`)).toEqual([
+      `POST /v1/machines/${ID}/desktop`,
+      `POST /v1/machines/${ID}/desktop/stream`,
+    ]);
+    expect(calls.at(-2)?.body).toEqual({ action: "start" });
     expect(calls.at(-1)?.body).toEqual({ viewOnly: true });
+  });
+
+  test("a desktop that cannot start is an error with instabox's hint, and no link is made", async () => {
+    const { calls, box } = fakeInstabox();
+    const t = convexTest(schema, modules);
+    await t.action(api.lifecycle.create, owner);
+    box.desktopInstalled = false;
+    await expect(t.action(api.access.desktopLink, owner)).rejects.toThrow(/did not start\. The desktop is not installed/);
+    expect(calls.some((call) => call.path.endsWith("/desktop/stream"))).toBe(false);
   });
 });
