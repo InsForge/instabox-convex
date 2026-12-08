@@ -7,7 +7,8 @@ idle and resumes where it left off.
 - **Reactive.** Sandbox state lives in a Convex table. `useQuery` shows `creating` → `starting` → `ready`
   live; the component follows every change itself.
 - **Retry-safe.** One sandbox per `(ownerId, key)`. A retried `create` or `fork` returns the same sandbox and
-  never makes a second one (instabox idempotency keys).
+  never makes a second one (instabox idempotency keys). `destroy` also deletes a sandbox whose `create` is
+  still running or lost its answer.
 - **Your key stays server-side.** `INSTABOX_API_KEY` is a component env var; it never reaches your app code or
   the browser.
 - **What an agent product needs:** exec, background jobs with no time limit, files, public HTTPS ports, a live
@@ -89,13 +90,13 @@ Every call names a sandbox by `{ ownerId, key }`.
 | Method | What it does |
 |---|---|
 | `get`, `list` | Reactive reads of the cached record (queries). |
-| `create({ options })` | Create, or return the existing sandbox for this key. Options: `name`, `template` (default `agent-browser`), `snapshotId`, `env`, `metadata`, `autoSuspendAfterSeconds`, `archiveSeconds`, `deleteAfterSeconds`, `maxRunMinutes`, `vault`, `vcpus` + `memMiB`. |
+| `create({ options })` | Create, or return the existing sandbox for this key. Until a create gets its answer, a retry resends the first create's options. Options: `name`, `template` (default `agent-browser`), `snapshotId`, `env`, `metadata`, `autoSuspendAfterSeconds`, `archiveSeconds`, `deleteAfterSeconds`, `maxRunMinutes`, `vault`, `vcpus` + `memMiB`. |
 | `refresh` | Pull the live state from instabox, e.g. after an idle pause. |
 | `pause` | Keep memory and running programs; stop paying for compute. |
 | `resume` | Run a paused or stopped sandbox again. |
 | `stop({ discardMemory? })` | Shut down; files are kept, programs end. |
 | `fork({ newKey, options? })` | Copy the sandbox's disks into a new sandbox under `newKey`. |
-| `destroy` | Permanently delete the sandbox (its snapshots are kept) and forget the record. |
+| `destroy` | Permanently delete the sandbox (its snapshots are kept) and forget the record. A create that is still running, or that lost its answer, is found and its sandbox deleted too. |
 | `exec({ command, cwd?, env?, timeoutSeconds?, stdin? })` | Run with `bash -lc` and wait, up to 600 s. A non-zero exit is a result, not an error. |
 | `spawn({ command })` → `jobStatus({ jobId, offset?, waitSeconds? })`, `killJob({ pid })` | A background command with no time limit (dev server, long build, agent run) and its output. The instabox CLI sees the same jobs: `instabox jobs logs <sandbox> <jobId>`. |
 | `readFile`, `writeFile`, `listFiles` | `utf8` or `base64`. A relative path resolves against HOME, `/data/home`. Reads return at most 4 MiB. |
@@ -107,7 +108,10 @@ The record's `state` is one of `creating`, `starting`, `ready`, `pausing`, `paus
 instabox's own fields: `id` (the `m_...` ID the CLI and dashboard use), `name`, `state`, `ready`,
 `operationId`, `templateId`, `archiveAt`, `deleteAt`, `autoSuspendAfterSeconds`, and the sandbox's last error.
 
-A failed call throws and also writes its message to the record's `lastError`, so a reactive UI shows it.
+Every failed call throws. A failed lifecycle call (`create`, `fork`, `refresh`, `pause`, `resume`, `stop`,
+`destroy`), or a failure while the component follows a change, also writes its message to the record's
+`lastError`, so a reactive UI shows it. A failed `exec`, file, job, port or desktop call only throws: a missing file
+or a wrong port says nothing about the sandbox, so it does not touch `lastError`.
 
 ## Multi-tenant safety
 

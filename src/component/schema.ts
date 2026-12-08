@@ -50,6 +50,11 @@ export default defineSchema({
     key: v.string(),
     /** Sent as instabox's Idempotency-Key, so a retried create never makes a second sandbox. */
     token: v.string(),
+    /**
+     * The create (or fork) request the token belongs to, kept until it is linked. A retry resends it as is,
+     * and `destroy` resends it to learn which sandbox it made, so a create whose answer was lost is not orphaned.
+     */
+    request: v.optional(v.object({ path: v.string(), body: v.string() })),
     sandboxId: v.optional(v.string()),
     state: recordState,
     sandbox: v.optional(sandboxInfo),

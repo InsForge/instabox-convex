@@ -27,6 +27,7 @@ function fakeInstabox() {
   let ops = 0;
   let refuse: { status: number; code: string } | null = null;
   let dropNextCreate = false;
+  let beforeCreateAnswer: (() => Promise<unknown>) | null = null;
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const error = (status: number, code: string) => json({ error: { code, message: code } }, status);
   const machine = () => ({
@@ -66,6 +67,9 @@ function fakeInstabox() {
       if (refuse) return error(refuse.status, refuse.code);
       box.exists = true;
       const answer = begin("creating", { state: "running", ready: true }, "create");
+      const hook = beforeCreateAnswer;
+      beforeCreateAnswer = null;
+      if (hook) await hook();
       if (dropNextCreate) {
         dropNextCreate = false;
         throw new TypeError("network error: the answer was lost");
@@ -156,6 +160,10 @@ function fakeInstabox() {
     loseNextCreateAnswer() {
       dropNextCreate = true;
     },
+    /** Run `hook` after instabox makes the next sandbox and before its answer reaches the component. */
+    beforeNextCreateAnswer(hook: () => Promise<unknown>) {
+      beforeCreateAnswer = hook;
+    },
   };
 }
 
@@ -209,9 +217,12 @@ describe("instabox component", () => {
     await expect(t.action(api.lifecycle.create, owner)).rejects.toThrow(/answer was lost/);
     expect(await t.query(api.sandboxes.get, owner)).toMatchObject({ state: "creating", lastError: expect.stringMatching(/lost/) });
 
-    expect(await t.action(api.lifecycle.create, owner)).toMatchObject({ sandboxId: ID });
+    const retry = { ...owner, options: { template: "universal" } };
+    expect(await t.action(api.lifecycle.create, retry)).toMatchObject({ sandboxId: ID });
     const [a, b] = posts(fake.calls, "/v1/machines");
     expect(b.headers["Idempotency-Key"]).toBe(a.headers["Idempotency-Key"]);
+    // The same key with another body would be a 409 idempotency_conflict: the retry resends the first request.
+    expect(b.body).toEqual(a.body);
   });
 
   test("a refusal that created nothing lets the next try send other options", async () => {
@@ -225,6 +236,7 @@ describe("instabox component", () => {
     await t.action(api.lifecycle.create, owner);
     const [a, b] = posts(fake.calls, "/v1/machines");
     expect(b.headers["Idempotency-Key"]).not.toBe(a.headers["Idempotency-Key"]);
+    expect(b.body).toEqual({ vault: false });
   });
 
   test("errors land on the record; the idempotency token never leaves the component", async () => {
@@ -300,6 +312,67 @@ describe("instabox component", () => {
     expect(del.headers["Idempotency-Key"]).toBeTruthy();
     expect(await t.query(api.sandboxes.get, owner)).toBeNull();
     expect(await t.action(api.lifecycle.destroy, owner)).toBeNull();
+  });
+
+  test("destroy during a create deletes the sandbox that create makes", async () => {
+    const fake = fakeInstabox();
+    const t = convexTest(schema, modules);
+    fake.beforeNextCreateAnswer(() => t.action(api.lifecycle.destroy, owner));
+    await expect(t.action(api.lifecycle.create, owner)).rejects.toThrow(/destroyed while it was being created/);
+    // destroy resent the create under the same key to learn the sandbox ID, then deleted that sandbox.
+    const [a, b] = posts(fake.calls, "/v1/machines");
+    expect(b.headers["Idempotency-Key"]).toBe(a.headers["Idempotency-Key"]);
+    expect(b.body).toEqual(a.body);
+    expect(fake.calls.filter((c) => c.method === "DELETE").map((c) => c.headers["X-Confirm-Delete"])).toContain(ID);
+    expect(fake.box.exists).toBe(false);
+    expect(await t.query(api.sandboxes.get, owner)).toBeNull();
+  });
+
+  test("a create whose record is gone when the answer comes deletes its sandbox", async () => {
+    const fake = fakeInstabox();
+    const t = convexTest(schema, modules);
+    fake.beforeNextCreateAnswer(() =>
+      t.run(async (ctx) => {
+        for (const record of await ctx.db.query("sandboxes").collect()) await ctx.db.delete(record._id);
+      }),
+    );
+    await expect(t.action(api.lifecycle.create, owner)).rejects.toThrow(/destroyed while it was being created/);
+    expect(fake.calls.at(-1)).toMatchObject({ method: "DELETE", path: `/v1/machines/${ID}` });
+    expect(fake.calls.at(-1)?.headers["X-Confirm-Delete"]).toBe(ID);
+    expect(fake.box.exists).toBe(false);
+  });
+
+  test("destroy after a lost create answer finds that sandbox and deletes it", async () => {
+    const fake = fakeInstabox();
+    const t = convexTest(schema, modules);
+    fake.loseNextCreateAnswer();
+    await expect(t.action(api.lifecycle.create, owner)).rejects.toThrow(/answer was lost/);
+    await t.action(api.lifecycle.destroy, owner);
+    const [a, b] = posts(fake.calls, "/v1/machines");
+    expect(b.headers["Idempotency-Key"]).toBe(a.headers["Idempotency-Key"]);
+    expect(fake.calls.at(-1)).toMatchObject({ method: "DELETE", path: `/v1/machines/${ID}` });
+    expect(fake.box.exists).toBe(false);
+    expect(await t.query(api.sandboxes.get, owner)).toBeNull();
+  });
+
+  test("destroy after a refused create sends nothing to instabox", async () => {
+    const fake = fakeInstabox();
+    const t = convexTest(schema, modules);
+    fake.refuseCreates(403, "template_not_allowed");
+    await expect(t.action(api.lifecycle.create, owner)).rejects.toThrow(/403/);
+    await t.action(api.lifecycle.destroy, owner);
+    expect(fake.calls).toHaveLength(1);
+    expect(await t.query(api.sandboxes.get, owner)).toBeNull();
+  });
+
+  test("a failed exec, file or port call throws and leaves lastError alone", async () => {
+    const fake = fakeInstabox();
+    const t = convexTest(schema, modules);
+    await t.action(api.lifecycle.create, owner);
+    await expect(t.action(api.files.readFile, { ...owner, path: "missing.txt" })).rejects.toThrow(/404 not_found/);
+    await expect(t.action(api.access.unpublishPort, { ...owner, port: 9 })).rejects.toThrow(/404 not_found/);
+    expect(fake.calls.at(-1)?.method).toBe("DELETE");
+    expect(await t.query(api.sandboxes.get, owner)).not.toHaveProperty("lastError");
   });
 
   test("exec returns non-zero exits as results and needs a linked sandbox", async () => {

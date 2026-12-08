@@ -24,6 +24,8 @@ export class InstaboxApiError extends Error {
 type RequestOptions = {
   /** A JSON body. */
   body?: unknown;
+  /** A JSON body already serialized: a resent request must be the same bytes for its Idempotency-Key. */
+  json?: string;
   /** A raw body, sent as application/octet-stream. */
   bytes?: Uint8Array;
   headers?: Record<string, string>;
@@ -46,6 +48,9 @@ export async function send(method: string, path: string, options: RequestOptions
   if (options.bytes) {
     headers["Content-Type"] = "application/octet-stream";
     body = options.bytes as unknown as BodyInit;
+  } else if (options.json !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = options.json;
   } else if (options.body !== undefined) {
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(options.body);

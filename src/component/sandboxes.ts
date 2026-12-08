@@ -23,7 +23,7 @@ export const publicRecord = v.object({
 type SandboxRecord = typeof sandboxRecord.type;
 
 export function toPublic(record: SandboxRecord): typeof publicRecord.type {
-  const { _id, _creationTime, token, settleAt, ...rest } = record;
+  const { _id, _creationTime, token, request, settleAt, ...rest } = record;
   return rest;
 }
 
@@ -74,9 +74,14 @@ export const byId = internalQuery({
   handler: async (ctx, args) => await ctx.db.get(args.id),
 });
 
-/** The record for (ownerId, key), made if there is none. Its token is the create's Idempotency-Key. */
+const createRequest = v.object({ path: v.string(), body: v.string() });
+
+/**
+ * The record for (ownerId, key), made if there is none. Its token is the create's Idempotency-Key, and
+ * `request` the create it belongs to. An unlinked record keeps the request it has: a retry resends that one.
+ */
 export const reserve = internalMutation({
-  args: { ...identity, token: v.string() },
+  args: { ...identity, token: v.string(), request: createRequest },
   returns: sandboxRecord,
   handler: async (ctx, args) => {
     if (!args.ownerId.trim() || !args.key.trim()) throw new Error("ownerId and key must not be empty");
@@ -84,24 +89,33 @@ export const reserve = internalMutation({
       .query("sandboxes")
       .withIndex("by_owner_key", (q) => q.eq("ownerId", args.ownerId).eq("key", args.key))
       .unique();
-    if (existing) return existing;
+    if (existing) {
+      if (!existing.sandboxId && !existing.request) {
+        await ctx.db.patch(existing._id, { request: args.request });
+        return (await ctx.db.get(existing._id))!;
+      }
+      return existing;
+    }
     const id = await ctx.db.insert("sandboxes", { ...args, state: "creating", updatedAt: Date.now() });
     return (await ctx.db.get(id))!;
   },
 });
 
-/** Link the sandbox a create made, before anything else can fail: from here on it exists and bills. */
+/**
+ * Link the sandbox a create made, before anything else can fail: from here on it exists and bills.
+ * False: the record was destroyed (or destroyed and made again) while the create ran.
+ */
 export const link = internalMutation({
-  args: { id: v.id("sandboxes"), sandboxId: v.string() },
-  returns: v.null(),
+  args: { id: v.id("sandboxes"), sandboxId: v.string(), token: v.string() },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const record = await ctx.db.get(args.id);
-    if (!record) return null;
+    if (!record || record.token !== args.token) return false;
     if (record.sandboxId && record.sandboxId !== args.sandboxId) {
       throw new Error(`Record ${record.key} is linked to ${record.sandboxId}, not ${args.sandboxId}`);
     }
-    await ctx.db.patch(args.id, { sandboxId: args.sandboxId, updatedAt: Date.now() });
-    return null;
+    await ctx.db.patch(args.id, { sandboxId: args.sandboxId, request: undefined, updatedAt: Date.now() });
+    return true;
   },
 });
 
@@ -163,17 +177,22 @@ export const gone = internalMutation({
   },
 });
 
-/** Unlink a deleted sandbox so the key can create a new one, under a new Idempotency-Key. */
+/**
+ * Start the record over under a new Idempotency-Key: after its sandbox was deleted elsewhere (with the next
+ * create's `request`), or after a refusal that created nothing (no request: the next create stores its own).
+ * Only from the token the caller saw: a record destroyed and made again meanwhile is left alone.
+ */
 export const reset = internalMutation({
-  args: { id: v.id("sandboxes"), token: v.string() },
-  returns: sandboxRecord,
+  args: { id: v.id("sandboxes"), from: v.string(), token: v.string(), request: v.optional(createRequest) },
+  returns: v.union(sandboxRecord, v.null()),
   handler: async (ctx, args) => {
     const record = await ctx.db.get(args.id);
-    if (!record) throw new Error("The sandbox record was deleted meanwhile");
+    if (!record || record.token !== args.from) return null;
     await ctx.db.replace(args.id, {
       ownerId: record.ownerId,
       key: record.key,
       token: args.token,
+      ...(args.request ? { request: args.request } : {}),
       state: "creating",
       updatedAt: Date.now(),
     });

@@ -106,9 +106,28 @@ function refusedOutright(error: unknown) {
   );
 }
 
+type CreateRequest = { path: string; body: string };
+
+/** Send a create (or fork) under its Idempotency-Key. Sent again, it answers the first one's operation. */
+async function sendCreate(request: CreateRequest, token: string): Promise<Operation> {
+  return await api<Operation>("POST", request.path, { json: request.body, headers: { "Idempotency-Key": token } });
+}
+
+/** Delete a sandbox; one that is already gone is fine. */
+async function deleteSandbox(sandboxId: string, token: string): Promise<void> {
+  try {
+    await send("DELETE", machinePath(sandboxId), {
+      headers: { "X-Confirm-Delete": sandboxId, "Idempotency-Key": `${token}.delete` },
+    });
+  } catch (error) {
+    if (!notFound(error)) throw error;
+  }
+}
+
 /**
- * Create (or fork) into the record for (ownerId, key). The record is reserved first and its token is
- * instabox's Idempotency-Key, so a retry after a lost answer gets the same sandbox, never a second one.
+ * Create (or fork) into the record for (ownerId, key). The record is reserved first; its token is instabox's
+ * Idempotency-Key and it keeps the request, so a retry after a lost answer gets the same sandbox, never a
+ * second one. A retry resends the first request: options that differ are ignored until it is linked.
  */
 async function provision(
   ctx: ActionCtx,
@@ -117,32 +136,55 @@ async function provision(
   path: string,
   body: Record<string, unknown>,
 ): Promise<PublicRecord> {
-  let record: SandboxRecord = await ctx.runMutation(internal.sandboxes.reserve, {
+  const request: CreateRequest = { path, body: JSON.stringify(body) };
+  let record: SandboxRecord | null = await ctx.runMutation(internal.sandboxes.reserve, {
     ownerId,
     key,
     token: crypto.randomUUID(),
+    request,
   });
   if (record.sandboxId) {
-    const sandboxId = record.sandboxId;
-    const machine = await tracked(ctx, record, () => getMachineOrNull(sandboxId));
+    const linked = record;
+    const machine = await tracked(ctx, linked, () => getMachineOrNull(linked.sandboxId!));
     if (machine && machine.state !== "deleting" && machine.state !== "deleted") {
-      return await sync(ctx, record, machine);
+      return await sync(ctx, linked, machine);
     }
     // Deleted outside this component: start over with a new key, or instabox would answer the old create.
-    record = await ctx.runMutation(internal.sandboxes.reset, { id: record._id, token: crypto.randomUUID() });
+    record = await ctx.runMutation(internal.sandboxes.reset, {
+      id: linked._id,
+      from: linked.token,
+      token: crypto.randomUUID(),
+      request,
+    });
+    if (!record) throw new Error(`instabox sandbox ${JSON.stringify(key)} was destroyed meanwhile`);
   }
   const reserved = record;
   return await tracked(ctx, reserved, async () => {
     let op: Operation;
     try {
-      op = await api<Operation>("POST", path, { body, headers: { "Idempotency-Key": reserved.token } });
+      op = await sendCreate(reserved.request ?? request, reserved.token);
     } catch (error) {
       if (refusedOutright(error)) {
-        await ctx.runMutation(internal.sandboxes.reset, { id: reserved._id, token: crypto.randomUUID() });
+        await ctx.runMutation(internal.sandboxes.reset, {
+          id: reserved._id,
+          from: reserved.token,
+          token: crypto.randomUUID(),
+        });
       }
       throw error;
     }
-    await ctx.runMutation(internal.sandboxes.link, { id: reserved._id, sandboxId: op.machineId });
+    const linked: boolean = await ctx.runMutation(internal.sandboxes.link, {
+      id: reserved._id,
+      sandboxId: op.machineId,
+      token: reserved.token,
+    });
+    if (!linked) {
+      // `destroy` ran while this create was on its way: nothing points at the new sandbox, so delete it.
+      await deleteSandbox(op.machineId, reserved.token);
+      throw new Error(
+        `instabox sandbox ${JSON.stringify(key)} was destroyed while it was being created; the new sandbox ${op.machineId} was deleted`,
+      );
+    }
     return await sync(ctx, reserved, await getMachine(op.machineId));
   });
 }
@@ -235,25 +277,28 @@ export const resume = action({
   },
 });
 
-/** Permanently delete the sandbox (its snapshots are kept), then forget the record. */
+/**
+ * Permanently delete the sandbox (its snapshots are kept), then forget the record. A record whose create has
+ * no answer yet (still running, or its answer was lost) resends that create under the same key to learn the
+ * sandbox it made, then deletes it. If the create never reached instabox, the resend makes it, and it is deleted.
+ */
 export const destroy = action({
   args: identity,
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const record: SandboxRecord | null = await ctx.runQuery(internal.sandboxes.find, args);
     if (!record) return null;
-    if (record.sandboxId) {
-      const sandboxId = record.sandboxId;
-      await tracked(ctx, record, async () => {
+    await tracked(ctx, record, async () => {
+      let sandboxId = record.sandboxId;
+      if (!sandboxId && record.request) {
         try {
-          await send("DELETE", machinePath(sandboxId), {
-            headers: { "X-Confirm-Delete": sandboxId, "Idempotency-Key": `${record.token}.delete` },
-          });
+          sandboxId = (await sendCreate(record.request, record.token)).machineId;
         } catch (error) {
-          if (!notFound(error)) throw error;
+          if (!refusedOutright(error)) throw error; // a refusal created nothing
         }
-      });
-    }
+      }
+      if (sandboxId) await deleteSandbox(sandboxId, record.token);
+    });
     await ctx.runMutation(internal.sandboxes.remove, { id: record._id });
     return null;
   },
