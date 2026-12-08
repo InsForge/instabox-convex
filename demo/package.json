@@ -1,0 +1,37 @@
+{
+  "name": "instabox-convex-demo",
+  "private": true,
+  "type": "module",
+  "description": "A public web demo of @instabox-sh/convex: every visitor gets a cloud Linux sandbox, its state live in Convex.",
+  "scripts": {
+    "dev": "vite",
+    "convex": "convex dev",
+    "setup:auth": "node scripts/setup-auth.mjs",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p convex",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@auth/core": "0.41.3",
+    "@convex-dev/auth": "0.0.98",
+    "@instabox-sh/convex": "^0.2.0",
+    "convex": "^1.51.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "@types/node": "^24.3.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "convex-test": "^0.0.76",
+    "jose": "^5.2.2",
+    "typescript": "^5.9.2",
+    "vite": "^8.3.8",
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
+  }
+}
