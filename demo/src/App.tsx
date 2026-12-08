@@ -11,10 +11,6 @@ type Result = FunctionReturnType<typeof api.box.run>;
 type Entry = { id: number; command: string; result?: Result; error?: string; ms?: number };
 
 /** The package code behind each button, from convex/box.ts. */
-// @instabox-sh/convex 0.1.0 makes a desktop link without starting the desktop, so the iframe only shows
-// "Connecting...". The next release starts it first (InsForge/instabox-convex#7). Set this to true with it.
-const DESKTOP_STARTS = false;
-
 const CODE = {
   list: `// A query: the page re-renders on each change.
 export const mine = query({
@@ -523,15 +519,8 @@ function Workbench(props: { sandbox: Sandbox; onStep: (step: Step) => void; onFa
         <div className="panel">
           {!screen.url && (
             <>
-              {DESKTOP_STARTS ? (
-                <p>The sandbox has a desktop with a browser. Show it here, live, and use it.</p>
-              ) : (
-                <p>
-                  The sandbox has a desktop with a browser. The demo shows it from the next release of
-                  @instabox-sh/convex: 0.1.0 makes the link without starting the desktop.
-                </p>
-              )}
-              <button className="primary" disabled={!DESKTOP_STARTS || !ready || screen.busy} onClick={showDesktop}>
+              <p>The sandbox has a desktop with a browser. Show it here, live, and use it.</p>
+              <button className="primary" disabled={!ready || screen.busy} onClick={showDesktop}>
                 {screen.busy ? "Opening…" : "Show the desktop"}
               </button>
             </>

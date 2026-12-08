@@ -4,12 +4,8 @@ A web page on Convex where every visitor gets an instabox sandbox. It installs `
 the way your app would.
 
 A visitor can start a sandbox and watch it go creating → starting → ready, run commands, serve a page on a
-private HTTPS link, and pause, resume, fork or delete it. Next to the buttons, the page shows the component call
-each one makes.
-
-The Desktop panel is off for now. `desktopLink` in 0.1.0 makes the link without starting the desktop, so the
-iframe only shows "Connecting...". The next release starts it first; then set `DESKTOP_STARTS` in `src/App.tsx`
-to `true`.
+private HTTPS link, use the sandbox's desktop in an iframe, and pause, resume, fork or delete it. Next to the
+buttons, the page shows the component call each one makes.
 
 ## Run it locally
 
