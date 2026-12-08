@@ -7,7 +7,7 @@ const instabox = new Instabox(components.instabox);
 
 // These are internal functions: no client can call them, so no one can make billable sandboxes through them.
 // Run them with `npx convex run` (the e2e uses the deployment's admin key). In a real app, a public function
-// takes ownerId from ctx.auth, never from its arguments: see "Use it" in the README.
+// takes ownerId from ctx.auth, never from its arguments: see "Multi-tenant safety" in the README.
 const ref = { ownerId: v.string(), key: v.string() };
 
 /**
