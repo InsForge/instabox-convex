@@ -14,6 +14,9 @@ const slotArgs = { ownerId: v.string(), key: v.string() };
  * Take a slot before a sandbox is made. In a mutation, so visitors who click at the same moment cannot pass the
  * cap together. "held": this sandbox has a slot already. "expired": its slot ran out, so the caller deletes the
  * old sandbox and takes a new slot.
+ *
+ * Every slot counts toward the cap, also one whose 10 minutes are over: a slot is freed only after its sandbox
+ * is deleted, so a late or failed sweep cannot let a new batch in while the old one still runs.
  */
 export const take = internalMutation({
   args: slotArgs,
@@ -26,11 +29,8 @@ export const take = internalMutation({
       .unique();
     if (mine) return mine.expiresAt > now ? "held" : "expired";
     const max = Number(process.env.DEMO_MAX_SANDBOXES ?? DEFAULT_MAX_SANDBOXES);
-    const live = await ctx.db
-      .query("slots")
-      .withIndex("by_expiry", (q) => q.gt("expiresAt", now))
-      .take(max);
-    if (live.length >= max) {
+    const held = await ctx.db.query("slots").take(max);
+    if (held.length >= max) {
       throw new ConvexError("The demo is full right now. Try again in a few minutes.");
     }
     await ctx.db.insert("slots", { ...args, expiresAt: now + LIFETIME_MS });

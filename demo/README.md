@@ -4,8 +4,12 @@ A web page on Convex where every visitor gets an instabox sandbox. It installs `
 the way your app would.
 
 A visitor can start a sandbox and watch it go creating → starting → ready, run commands, serve a page on a
-private HTTPS link, use the sandbox's desktop in an iframe, and pause, resume, fork or delete it. Next to the
-buttons, the page shows the component call each one makes.
+private HTTPS link, and pause, resume, fork or delete it. Next to the buttons, the page shows the component call
+each one makes.
+
+The Desktop panel is off for now. `desktopLink` in 0.1.0 makes the link without starting the desktop, so the
+iframe only shows "Connecting...". The next release starts it first; then set `DESKTOP_STARTS` in `src/App.tsx`
+to `true`.
 
 ## Run it locally
 
@@ -36,7 +40,8 @@ The page is meant to be public, so the backend limits what a visitor can do:
 - Each sandbox lives 10 minutes. The sweep deletes it then, and instabox deletes it at 12 minutes in case the
   sweep did not (`deleteAfterSeconds`).
 - At most `DEMO_MAX_SANDBOXES` sandboxes (default 10) run at once across all visitors. A mutation takes a slot
-  before each create, so visitors who click at the same moment cannot pass the cap together.
+  before each create, so visitors who click at the same moment cannot pass the cap together. A slot counts until
+  its sandbox is deleted, also after its 10 minutes, so a late or failed sweep cannot let more in.
 - A visitor has at most two sandboxes: theirs and its fork.
 - A command can be 2,000 characters and run 30 seconds. The page gets the last 20,000 characters of its output.
 - A sandbox pauses after 5 idle minutes, the least instabox allows.
