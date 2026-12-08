@@ -16,9 +16,12 @@ trusted publishing (no npm token) and provenance. `tag` makes the tag. Nobody pu
 package has its own version, and USER_AGENT to match.
 
 - To start a new line, in a pull request: `npm version 0.3.0 --no-git-tag-version` (its `version` script sets
-  USER_AGENT to match), and a `## 0.3.0` section in `CHANGELOG.md`.
+  USER_AGENT to match).
 - A prerelease (`0.3.0-rc.1`) is published as written, under the `next` dist-tag.
-- Write each change in `CHANGELOG.md`, under the newest section, in the pull request that makes it.
+- In the pull request that makes a change, add one line for it to `CHANGELOG.md`, under `## Unreleased` and then
+  `### Features` or `### Bug Fixes`. End the line with the PR link. After the release, change `Unreleased` to
+  the version heading: `## [0.3.0](https://github.com/InsForge/instabox-convex/compare/npm-v0.2.0...npm-v0.3.0) (date)`,
+  with the date in PST, and add the merge commit after each PR link.
 - A README-only change waits for the next release. To publish one now, run the workflow by hand with `force`
   (Actions → npm release → Run workflow).
 
