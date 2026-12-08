@@ -18,6 +18,7 @@ export function fakeInstabox() {
     ready: false,
     operationId: null as string | null,
     final: { state: "running", ready: true },
+    desktopInstalled: true,
   };
   let ops = 0;
   let refuse: { status: number; code: string } | null = null;
@@ -166,6 +167,12 @@ export function fakeInstabox() {
         return json({ ...port, access, token: "ibp_t", tokenUrl: `${port.url}/?_token=ibp_t` }, 201);
       }
       return json({ ...port, access: "public" }, 201);
+    }
+    if (method === "POST" && path === `/v1/machines/${ID}/desktop`) {
+      if (!box.desktopInstalled) {
+        return json({ installed: false, running: false, hint: "The desktop is not installed, and start does not install it." });
+      }
+      return json({ installed: true, running: true, controller: "agent" });
     }
     if (method === "POST" && path === `/v1/machines/${ID}/desktop/stream`) {
       return json({ url: "https://dashboard.instabox.sh/desktop/m#token=t", expiresAt: "2026-12-07T01:00:00Z" });
