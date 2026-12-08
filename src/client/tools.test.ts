@@ -102,6 +102,15 @@ describe("agent tools", () => {
     });
   });
 
+  test("a model that adds ownerId or key to its input still writes in its own sandbox", async () => {
+    const { t, instabox, ctx, calls } = setup();
+    const tools = createAiSdkTools(instabox, ctx, owner);
+    const input = { path: "notes.txt", content: "hi", ownerId: "user-2", key: "other" };
+    await drive(t, run(tools, "writeFile", input));
+    expect(calls.at(-1)).toMatchObject({ method: "PUT", path: `/v1/machines/${ID}/files` });
+    expect(await t.query(api.sandboxes.get, { ownerId: "user-2", key: "other" })).toBeNull();
+  });
+
   test("output is cut to maxOutputChars, and only the tools asked for are made", async () => {
     const { t, instabox, ctx } = setup();
     const tools = createAiSdkTools(instabox, ctx, {

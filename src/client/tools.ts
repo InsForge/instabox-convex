@@ -208,7 +208,9 @@ export const TOOL_SPECS: { [K in ToolName]: Spec<ToolInputs[K]> } = {
       required: ["path", "content"],
       additionalProperties: false,
     },
-    run: async (instabox, ctx, ref, input) => await instabox.writeFile(ctx, { ...ref, ...input }),
+    // Only path and content: the model's input must not reach ownerId or key (jsonSchema does not check it).
+    run: async (instabox, ctx, ref, input) =>
+      await instabox.writeFile(ctx, { ...ref, path: input.path, content: input.content }),
   },
   listFiles: {
     description: "List a directory in your sandbox. Default: the home directory, /data/home.",
