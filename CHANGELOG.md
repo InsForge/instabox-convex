@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.0](https://github.com/InsForge/instabox-convex/compare/v0.1.0...npm-v0.2.0) (2026-12-08)
+## [0.2.0](https://github.com/InsForge/instabox-convex/compare/v0.1.0...v0.2.0) (2026-12-08)
 
 ### Features
 
@@ -11,7 +11,7 @@
 
 - `desktopLink` starts the desktop before it makes the link ([#7](https://github.com/InsForge/instabox-convex/pull/7)) ([db32ecc](https://github.com/InsForge/instabox-convex/commit/db32ecc))
 
-## [0.1.0](https://github.com/InsForge/instabox-convex/tree/v0.1.0) (2026-12-07)
+## [0.1.0](https://github.com/InsForge/instabox-convex/releases/tag/v0.1.0) (2026-12-07)
 
 ### Features
 
