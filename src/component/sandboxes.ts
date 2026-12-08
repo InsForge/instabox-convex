@@ -123,12 +123,22 @@ export const link = internalMutation({
  * Store instabox's latest view of the sandbox. While it is still changing, make sure one settle loop
  * follows it: `attempt` is set when the loop itself calls, which then always schedules its next round.
  */
+/**
+ * The record a background read started from. A sandbox can be deleted and the record reset (new token) and linked
+ * to a new sandbox while the read waits for instabox; the late answer must then change nothing.
+ */
+const expected = v.optional(v.object({ sandboxId: v.string(), token: v.string() }));
+
+function changedSince(record: { sandboxId?: string; token: string }, expect?: { sandboxId: string; token: string }) {
+  return expect !== undefined && (record.sandboxId !== expect.sandboxId || record.token !== expect.token);
+}
+
 export const sync = internalMutation({
-  args: { id: v.id("sandboxes"), sandbox: sandboxInfo, attempt: v.optional(v.number()) },
+  args: { id: v.id("sandboxes"), sandbox: sandboxInfo, attempt: v.optional(v.number()), expect: expected },
   returns: v.union(sandboxRecord, v.null()),
   handler: async (ctx, args) => {
     const record = await ctx.db.get(args.id);
-    if (!record) return null;
+    if (!record || changedSince(record, args.expect)) return null;
     if (record.sandboxId && record.sandboxId !== args.sandbox.id) {
       throw new Error(`Record ${record.key} is linked to ${record.sandboxId}, not ${args.sandbox.id}`);
     }
@@ -161,11 +171,11 @@ export const sync = internalMutation({
 
 /** The linked sandbox no longer exists (deleted outside this component). */
 export const gone = internalMutation({
-  args: { id: v.id("sandboxes") },
+  args: { id: v.id("sandboxes"), expect: expected },
   returns: v.union(sandboxRecord, v.null()),
   handler: async (ctx, args) => {
     const record = await ctx.db.get(args.id);
-    if (!record) return null;
+    if (!record || changedSince(record, args.expect)) return null;
     await ctx.db.patch(args.id, {
       state: "deleted",
       sandbox: record.sandbox ? { ...record.sandbox, state: "deleted", ready: false, operationId: null } : undefined,
