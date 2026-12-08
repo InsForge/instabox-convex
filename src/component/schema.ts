@@ -63,5 +63,7 @@ export default defineSchema({
     /** Set while a settle loop follows the sandbox, so calls in a row start one loop, not one each. */
     settleAt: v.optional(v.number()),
   })
-    .index("by_owner_key", ["ownerId", "key"]),
+    .index("by_owner_key", ["ownerId", "key"])
+    // A webhook names the sandbox by its instabox ID.
+    .index("by_sandbox", ["sandboxId"]),
 });

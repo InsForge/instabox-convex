@@ -341,6 +341,21 @@ describe("instabox component", () => {
     expect(calls.at(-1)?.body).toEqual({ port: 8000, access: "private", rotateToken: true });
     await expect(t.action(api.access.unpublishPort, { ...owner, port: 8000.5 })).rejects.toThrow(/Not a port/);
     expect(await t.action(api.access.desktopLink, { ...owner })).toMatchObject({ url: expect.stringContaining("#token=") });
+    // The desktop is started first: a link to a stopped one only shows "Connecting...".
+    expect(calls.slice(-2).map((call) => `${call.method} ${call.path}`)).toEqual([
+      `POST /v1/machines/${ID}/desktop`,
+      `POST /v1/machines/${ID}/desktop/stream`,
+    ]);
+    expect(calls.at(-2)?.body).toEqual({ action: "start" });
     expect(calls.at(-1)?.body).toEqual({ viewOnly: true });
+  });
+
+  test("a desktop that cannot start is an error with instabox's hint, and no link is made", async () => {
+    const { calls, box } = fakeInstabox();
+    const t = convexTest(schema, modules);
+    await t.action(api.lifecycle.create, owner);
+    box.desktopInstalled = false;
+    await expect(t.action(api.access.desktopLink, owner)).rejects.toThrow(/did not start\. The desktop is not installed/);
+    expect(calls.some((call) => call.path.endsWith("/desktop/stream"))).toBe(false);
   });
 });

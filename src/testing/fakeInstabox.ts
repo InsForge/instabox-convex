@@ -18,12 +18,14 @@ export function fakeInstabox() {
     ready: false,
     operationId: null as string | null,
     final: { state: "running", ready: true },
+    desktopInstalled: true,
   };
   let ops = 0;
   let refuse: { status: number; code: string } | null = null;
   let dropNextCreate = false;
   let beforeCreateAnswer: (() => Promise<unknown>) | null = null;
   let failMachineRead = false;
+  let beforeMachineAnswer: (() => Promise<unknown>) | null = null;
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const error = (status: number, code: string) => json({ error: { code, message: code } }, status);
   const machine = () => ({
@@ -85,6 +87,11 @@ export function fakeInstabox() {
         box.operationId = null;
       }
       return json({ id: path.split("/").at(-1), machineId: ID, type: "create", state: "succeeded", error: null });
+    }
+    if (method === "GET" && path === `/v1/machines/${ID}` && beforeMachineAnswer) {
+      const hook = beforeMachineAnswer;
+      beforeMachineAnswer = null;
+      await hook();
     }
     if (!box.exists) return error(404, "not_found");
     if (method === "GET" && path === `/v1/machines/${ID}`) {
@@ -161,6 +168,12 @@ export function fakeInstabox() {
       }
       return json({ ...port, access: "public" }, 201);
     }
+    if (method === "POST" && path === `/v1/machines/${ID}/desktop`) {
+      if (!box.desktopInstalled) {
+        return json({ installed: false, running: false, hint: "The desktop is not installed, and start does not install it." });
+      }
+      return json({ installed: true, running: true, controller: "agent" });
+    }
     if (method === "POST" && path === `/v1/machines/${ID}/desktop/stream`) {
       return json({ url: "https://dashboard.instabox.sh/desktop/m#token=t", expiresAt: "2026-12-07T01:00:00Z" });
     }
@@ -181,6 +194,10 @@ export function fakeInstabox() {
     /** Run `hook` after instabox makes the next sandbox and before its answer reaches the component. */
     beforeNextCreateAnswer(hook: () => Promise<unknown>) {
       beforeCreateAnswer = hook;
+    },
+    /** Run `hook` while instabox answers the next read of the sandbox, before the answer reaches the component. */
+    beforeNextMachineAnswer(hook: () => Promise<unknown>) {
+      beforeMachineAnswer = hook;
     },
     /** The next read of the sandbox fails with 503. */
     failNextMachineRead() {

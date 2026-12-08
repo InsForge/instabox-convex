@@ -9,6 +9,7 @@ npm test
 # Real sandboxes on your instabox account (a few minutes, all deleted at the end):
 CONVEX_AGENT_MODE=anonymous npx convex init        # first time only
 npx convex env set INSTABOX_API_KEY ibk_...        # first time only
+npx convex env set INSTABOX_WEBHOOK_SECRET whsec_... # first time only; the same value in .env tests the webhook route
 npx convex dev                                     # keep it running; in a second terminal:
 npm run e2e                                        # then stop `convex dev` with Ctrl-C
 npm run build && npm pack --dry-run
