@@ -180,6 +180,51 @@ sandbox), `commandTimeoutSeconds`, `maxOutputChars`, `portAccess` (`private` or 
 The model runs any command it likes in its sandbox. Give the sandbox no secrets it should not have (the
 default: no Vault items), and set `needsApproval` on tools that need a person's OK.
 
+## Webhooks
+
+The record follows every change made through the component. A change made elsewhere (an idle pause, a stop
+from the CLI or the dashboard, an error, a delete) shows only at the next `refresh` or `create`. Connect an
+instabox webhook and the record follows those changes too, as they happen.
+
+1. Mount the component's webhook route and pass the signing secret down, in `convex/convex.config.ts`:
+
+   ```ts
+   const app = defineApp({
+     env: { INSTABOX_API_KEY: v.string(), INSTABOX_WEBHOOK_SECRET: v.optional(v.string()) },
+   });
+   app.use(instabox, {
+     httpPrefix: "/instabox/",
+     env: {
+       INSTABOX_API_KEY: app.env.INSTABOX_API_KEY,
+       INSTABOX_WEBHOOK_SECRET: app.env.INSTABOX_WEBHOOK_SECRET,
+     },
+   });
+   ```
+
+2. Create an endpoint in the org of your API key. The URL is your deployment's HTTP actions URL plus the prefix:
+
+   ```sh
+   instabox webhooks create https://<deployment>.convex.site/instabox/webhook \
+     --event sandbox.started --event sandbox.suspended --event sandbox.stopped \
+     --event sandbox.error --event sandbox.deleted
+   ```
+
+   It prints the endpoint's signing secret (`whsec_...`) once.
+
+3. Set the secret on the deployment:
+
+   ```sh
+   npx convex env set INSTABOX_WEBHOOK_SECRET whsec_...
+   ```
+
+`instabox webhooks test wh_...` checks the setup: the route answers `{"result":"test"}`.
+
+The route checks each delivery's signature ([Standard Webhooks](https://www.standardwebhooks.com/)) and refuses a
+timestamp more than 5 minutes off. An event only makes the component read the sandbox again, so a repeated or
+late delivery ends on the live state. Events for sandboxes the component does not track (an endpoint gets every
+sandbox in the org) and snapshot events are answered and ignored. While `INSTABOX_WEBHOOK_SECRET` is unset, the
+route answers 500 to every request, and instabox retries the delivery.
+
 ## Multi-tenant safety
 
 A sandbox gets none of your account's Vault items unless you pass `vault: true`. For sandboxes your users drive,

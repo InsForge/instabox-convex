@@ -3,7 +3,10 @@
 //   npx convex dev   (keep it running), then in another terminal: npm run e2e
 // The example's functions are internal, so this calls them with the deployment's admin key: CONVEX_ADMIN_KEY,
 // or the local deployment's own (.convex/local/default/config.json).
+// With INSTABOX_WEBHOOK_SECRET set here and on the deployment (the same whsec_...), it also posts signed events
+// to the component's webhook route.
 // Every sandbox it makes is deleted at the end, also when a step fails.
+import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { ConvexHttpClient } from "convex/browser";
@@ -16,7 +19,10 @@ const readOrNull = (path) => {
     return null;
   }
 };
-const url = process.env.CONVEX_URL ?? readOrNull(".env.local")?.match(/^CONVEX_URL=(.*)$/m)?.[1];
+const envLocal = readOrNull(".env.local");
+const url = process.env.CONVEX_URL ?? envLocal?.match(/^CONVEX_URL=(.*)$/m)?.[1];
+const siteUrl = process.env.CONVEX_SITE_URL ?? envLocal?.match(/^CONVEX_SITE_URL=(.*)$/m)?.[1];
+const webhookSecret = process.env.INSTABOX_WEBHOOK_SECRET;
 if (!url) throw new Error("CONVEX_URL is not set (run `npx convex dev --once` first)");
 const localConfig = readOrNull(".convex/local/default/config.json");
 const adminKey = process.env.CONVEX_ADMIN_KEY ?? (localConfig ? JSON.parse(localConfig).adminKey : undefined);
@@ -69,6 +75,38 @@ try {
   const ready = await waitFor(a, ["ready"]);
   assert.equal(ready.sandbox.ready, true);
   log("ready (seen through the reactive query)", ready.sandbox.templateId ?? "");
+
+  if (webhookSecret && siteUrl) {
+    // Signed here with node:crypto, apart from the component's own Web Crypto code.
+    const hook = new URL("/instabox/webhook", siteUrl);
+    const post = (body, signature) => {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const sign = (secret) =>
+        "v1," + createHmac("sha256", Buffer.from(secret.slice("whsec_".length), "base64"))
+          .update(`evt_e2e.${timestamp}.${body}`)
+          .digest("base64");
+      return fetch(hook, {
+        method: "POST",
+        headers: { "webhook-id": "evt_e2e", "webhook-timestamp": timestamp, "webhook-signature": signature ?? sign(webhookSecret) },
+        body,
+      });
+    };
+    const started = JSON.stringify({
+      id: "evt_e2e",
+      type: "sandbox.started",
+      createdAt: new Date().toISOString(),
+      orgId: "org_e2e",
+      data: { sandbox: { id: created.sandboxId, name: "e2e", metadata: {} }, previousState: "starting", state: "running" },
+    });
+    const signed = await post(started);
+    assert.equal(signed.status, 200, await signed.clone().text());
+    assert.deepEqual(await signed.json(), { result: "following" });
+    const forged = await post(started, "v1,AAAA");
+    assert.equal(forged.status, 401);
+    log("webhook route: signed event followed, forged one refused", hook.href);
+  } else {
+    log("webhook route: skipped (set INSTABOX_WEBHOOK_SECRET here and on the deployment)");
+  }
 
   const run = await client.action(w.run, { ...a, command: "echo hello from $(uname -s); exit 3" });
   assert.equal(run.exitCode, 3, run.stderr);

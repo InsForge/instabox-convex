@@ -11,10 +11,12 @@
 import type * as access from "../access.js";
 import type * as exec from "../exec.js";
 import type * as files from "../files.js";
+import type * as http from "../http.js";
 import type * as instabox from "../instabox.js";
 import type * as jobs from "../jobs.js";
 import type * as lifecycle from "../lifecycle.js";
 import type * as sandboxes from "../sandboxes.js";
+import type * as webhooks from "../webhooks.js";
 
 import type {
   ApiFromModules,
@@ -27,10 +29,12 @@ const fullApi: ApiFromModules<{
   access: typeof access;
   exec: typeof exec;
   files: typeof files;
+  http: typeof http;
   instabox: typeof instabox;
   jobs: typeof jobs;
   lifecycle: typeof lifecycle;
   sandboxes: typeof sandboxes;
+  webhooks: typeof webhooks;
 }> = anyApi as any;
 
 /**
