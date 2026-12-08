@@ -4,7 +4,7 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { action, query, type ActionCtx } from "./_generated/server";
 import { instabox } from "./instabox";
-import { hold, LIFETIME_MS, release } from "./slots";
+import { hold, LIFETIME_MS, release, remove as removeSandbox } from "./slots";
 
 const key = v.union(v.literal("main"), v.literal("fork"));
 type Ref = { ownerId: string; key: Infer<typeof key> };
@@ -70,7 +70,7 @@ export const start = action({
       try {
         return await instabox.create(ctx, { ownerId, key: "main", options });
       } catch (error) {
-        if (slot === "taken") await release(ctx, ownerId, "main").catch(() => {});
+        if (slot.status === "taken") await release(ctx, slot.id).catch(() => {});
         throw error;
       }
     }),
@@ -85,7 +85,7 @@ export const fork = action({
       try {
         return await instabox.fork(ctx, { ownerId, key: "main", newKey: "fork", options });
       } catch (error) {
-        if (slot === "taken") await release(ctx, ownerId, "fork").catch(() => {});
+        if (slot.status === "taken") await release(ctx, slot.id).catch(() => {});
         throw error;
       }
     }),
@@ -147,7 +147,7 @@ export const remove = action({
   args: { key },
   handler: (ctx, args) =>
     asVisitor(ctx, async (ownerId) => {
-      await release(ctx, ownerId, args.key);
+      await removeSandbox(ctx, ownerId, args.key);
       return null;
     }),
 });

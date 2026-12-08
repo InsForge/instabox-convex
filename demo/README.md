@@ -23,12 +23,15 @@ npm run setup:auth                              # first time only: the keys Conv
 npm run dev                                     # http://localhost:5173
 ```
 
+`npm test` runs the slot tests (`convex/slots.test.ts`) with the component faked; it needs no deployment.
+
 ## Files
 
 | File | What it does |
 | --- | --- |
 | `convex/box.ts` | The public functions. Each takes the visitor from `ctx.auth` and passes it as `ownerId`. |
 | `convex/slots.ts` | The limits: a slot per sandbox, the cap, and the sweep that deletes expired sandboxes. |
+| `convex/slots.test.ts` | Tests for the cap, the sweep, and a sweep that runs late. |
 | `convex/crons.ts` | Runs the sweep every minute. |
 | `convex/auth.ts`, `http.ts`, `auth.config.ts` | Convex Auth with anonymous sign-in. |
 | `src/App.tsx` | The page. |
@@ -42,6 +45,9 @@ The page is meant to be public, so the backend limits what a visitor can do:
 - At most `DEMO_MAX_SANDBOXES` sandboxes (default 10) run at once across all visitors. A mutation takes a slot
   before each create, so visitors who click at the same moment cannot pass the cap together. A slot counts until
   its sandbox is deleted, also after its 10 minutes, so a late or failed sweep cannot let more in.
+- The sweep, a replacement after 10 minutes, and the Delete button each claim the slot row by its ID before they
+  delete its sandbox. A sweep that read a row the visitor has since replaced finds it gone and does nothing, so
+  it cannot delete the newer sandbox under the same key.
 - A visitor has at most two sandboxes: theirs and its fork.
 - A command can be 2,000 characters and run 30 seconds. The page gets the last 20,000 characters of its output.
 - A sandbox pauses after 5 idle minutes, the least instabox allows.
