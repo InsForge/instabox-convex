@@ -16,7 +16,7 @@ export type ToolSettings = {
   create?: CreateOptions;
   /** Seconds one `runCommand` may take: default 120, at most 600 (use `startJob` for longer work). */
   commandTimeoutSeconds?: number;
-  /** Characters of output or file text a tool returns: default 20000. Longer text is cut, with a note. */
+  /** Characters of output or file text a tool returns: default 20000, shared by stdout and stderr. Longer text is cut, with a note. */
   maxOutputChars?: number;
   /** Access of a port `publishPort` opens: "private" (default; the answer is a link with a token) or "public". */
   portAccess?: "public" | "private";
@@ -61,6 +61,15 @@ export function keepEnd(text: string, max: number): string {
   return `[first ${text.length - max} characters cut]\n${text.slice(-max)}`;
 }
 
+/**
+ * Split one budget of `max` characters between stdout and stderr: each gets what it needs if both fit, and a
+ * long one gets at least half, or more when the other is short.
+ */
+export function splitBudget(stdout: string, stderr: string, max: number): [number, number] {
+  const forStderr = Math.min(stderr.length, Math.max(Math.floor(max / 2), max - stdout.length));
+  return [max - forStderr, forStderr];
+}
+
 /** Keep the start of a file. */
 export function keepStart(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -80,9 +89,10 @@ export async function ensureReady(
   settings: ToolSettings,
 ): Promise<SandboxRecord> {
   const create = () => instabox.create(ctx, { ...ref, ...(settings.create ? { options: settings.create } : {}) });
-  const deadline = Date.now() + (settings.readyTimeoutSeconds ?? DEFAULT_READY_TIMEOUT) * 1_000;
   // For an existing key, create reads the live state, so an idle pause the cache has not seen yet shows here.
   let record: SandboxRecord = await create();
+  // The wait starts once instabox has the request: readyTimeoutSeconds bounds starting, not the create call.
+  const deadline = Date.now() + (settings.readyTimeoutSeconds ?? DEFAULT_READY_TIMEOUT) * 1_000;
   for (;;) {
     if (record.state === "ready") return record;
     if (record.state === "error") {
@@ -128,10 +138,11 @@ export const TOOL_SPECS: { [K in ToolName]: Spec<ToolInputs[K]> } = {
         ...(input.cwd ? { cwd: input.cwd } : {}),
         timeoutSeconds: settings.commandTimeoutSeconds ?? DEFAULT_COMMAND_TIMEOUT,
       });
+      const [forStdout, forStderr] = splitBudget(r.stdout, r.stderr, max);
       return {
         exitCode: r.exitCode,
-        stdout: keepEnd(r.stdout, max),
-        stderr: keepEnd(r.stderr, max),
+        stdout: keepEnd(r.stdout, forStdout),
+        stderr: keepEnd(r.stderr, forStderr),
         timedOut: r.timedOut,
       };
     },

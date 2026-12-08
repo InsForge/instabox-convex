@@ -10,7 +10,7 @@ import { fakeInstabox, ID, owner, posts } from "../testing/fakeInstabox.js";
 import { createAgentTools } from "./agent.js";
 import { createAiSdkTools } from "./ai.js";
 import { Instabox } from "./index.js";
-import { keepEnd, keepStart, TOOL_NAMES } from "./tools.js";
+import { keepEnd, keepStart, splitBudget, TOOL_NAMES } from "./tools.js";
 
 const modules = import.meta.glob("../component/**/*.ts");
 const options = { toolCallId: "call-1", messages: [] } as never;
@@ -26,17 +26,27 @@ function setup() {
   return { ...fake, t, instabox, ctx };
 }
 
-/** Run a tool call to the end while the settle loop and the tool's own waits advance on fake timers. */
+// Real time, taken before the tests turn on fake timers.
+const realSetTimeout = globalThis.setTimeout;
+const realNow = Date.now.bind(Date);
+
+/**
+ * Run a tool call to the end. Each round fires the pending timers (the settle loop's and the tool's own waits),
+ * then yields real time, so work that waits on real I/O (such as the first load of a module) is not overtaken by
+ * the fake clock.
+ */
 async function drive<R>(t: T, call: Promise<R>): Promise<R> {
   let done = false;
   call.then(
     () => (done = true),
     () => (done = true),
   );
-  for (let i = 0; i < 300 && !done; i++) {
+  const stop = realNow() + 4_000;
+  while (!done && realNow() < stop) {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
-    await vi.advanceTimersByTimeAsync(1_000);
+    await new Promise((resolve) => realSetTimeout(resolve, 1));
   }
+  if (!done) throw new Error("the tool call did not finish");
   return await call;
 }
 
@@ -103,6 +113,15 @@ describe("agent tools", () => {
     expect(await drive(t, run(tools, "readFile", { path: "notes.txt" }))).toBe("shi\n[last 5 characters cut]");
     expect(keepEnd("abcdef", 2)).toBe("[first 4 characters cut]\nef");
     expect(keepStart("ab", 2)).toBe("ab");
+
+    // stdout and stderr share one budget: both long, half each; one short, the other gets the rest.
+    const long = "x".repeat(30);
+    expect(splitBudget(long, long, 20)).toEqual([10, 10]);
+    expect(splitBudget("ok", long, 20)).toEqual([2, 18]);
+    expect(splitBudget(long, "err", 20)).toEqual([17, 3]);
+    expect(splitBudget("a", "b", 20)).toEqual([19, 1]);
+    // "hi\n" fits the 3 characters, with nothing left over for an empty stderr.
+    expect(await drive(t, run(tools, "runCommand", { command: "echo hi; exit 3" }))).toMatchObject({ stdout: "hi\n", stderr: "" });
   });
 
   test("Convex Agent tools use the thread as the key, and pass approval through", async () => {

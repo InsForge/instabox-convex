@@ -134,7 +134,7 @@ servers, reads and writes files, and gets a preview link, in a sandbox of its ow
 
 Each tool call makes the sandbox ready first: it creates the sandbox if there is none (or it was deleted), resumes
 it if it is paused or stopped, and waits while it starts (120 s by default). Long output and files are cut to
-20,000 characters, with a note, so they do not fill the model's context.
+20,000 characters (stdout and stderr share them), with a note, so they do not fill the model's context.
 
 **Convex Agent** (`npm install @convex-dev/agent`). One sandbox per thread: the key is the thread ID, and the
 owner is the thread's user.
