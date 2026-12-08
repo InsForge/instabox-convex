@@ -24,6 +24,7 @@ const METHODS: Record<string, { method: string; field: string }> = {
 };
 
 type Call = { method: string; args?: string };
+type Pending = "pause" | "resume" | null;
 
 function message(error: unknown): string {
   if (error instanceof ConvexError) return typeof error.data === "string" ? error.data : JSON.stringify(error.data);
@@ -70,7 +71,8 @@ export function App() {
   const refresh = useAction(api.box.refresh);
 
   const [startError, setStartError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Pending>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [tab, setTab] = useState<"agent" | "terminal">("agent");
   const [lastCall, setLastCall] = useState<Call>({ method: "create" });
 
@@ -106,15 +108,23 @@ export function App() {
     if (agentReady === false) setTab("terminal");
   }, [agentReady]);
 
-  async function act(call: Call, body: () => Promise<unknown>) {
-    setBusy(true);
-    setLastCall(call);
+  // A pause or resume is done when the record gets there, not when the action returns.
+  const state = sandbox?.state;
+  useEffect(() => {
+    if (pending === "pause" && state !== "ready" && state !== "pausing" && state !== "stopping") setPending(null);
+    if (pending === "resume" && state !== "paused" && state !== "stopped" && state !== "starting") setPending(null);
+  }, [pending, state]);
+
+  async function transition(kind: "pause" | "resume") {
+    if (pending) return;
+    setPending(kind);
+    setActionError(null);
+    setLastCall({ method: kind });
     try {
-      await body();
+      await (kind === "pause" ? pause({}) : resume({}));
     } catch (error) {
-      setStartError(message(error));
-    } finally {
-      setBusy(false);
+      setPending(null);
+      setActionError(message(error));
     }
   }
 
@@ -156,9 +166,10 @@ export function App() {
             </div>
             <Meta
               sandbox={sandbox}
-              busy={busy}
-              onPause={() => act({ method: "pause" }, () => pause({}))}
-              onResume={() => act({ method: "resume" }, () => resume({}))}
+              pending={pending}
+              error={actionError}
+              onPause={() => transition("pause")}
+              onResume={() => transition("resume")}
             />
           </div>
 
@@ -177,7 +188,8 @@ export function App() {
                 sandbox={sandbox}
                 error={startError}
                 onRetry={() => setAttempt((n) => n + 1)}
-                onResume={() => act({ method: "resume" }, () => resume({}))}
+                pending={pending}
+                onResume={() => transition("resume")}
                 onLink={() => setLastCall({ method: "desktopLink", args: "viewOnly: false" })}
               />
             </div>
@@ -216,25 +228,51 @@ export const start = action({
   );
 }
 
-function Meta(props: { sandbox: Sandbox | null | undefined; busy: boolean; onPause: () => void; onResume: () => void }) {
+function Meta(props: {
+  sandbox: Sandbox | null | undefined;
+  pending: Pending;
+  error: string | null;
+  onPause: () => void;
+  onResume: () => void;
+}) {
   const now = useNow();
-  const { sandbox } = props;
+  const { sandbox, pending } = props;
   if (!sandbox) return <div className="meta">{sandbox === null ? "Starting your sandbox…" : ""}</div>;
+  const state = sandbox.state;
+  const pausing = pending === "pause" || state === "pausing" || state === "stopping";
+  const resuming = pending === "resume";
+  const shown = pausing ? "pausing" : resuming ? "resuming" : state;
+  let button: ReactNode = null;
+  if (pausing || resuming) {
+    button = (
+      <button className="ghost" disabled aria-busy="true">
+        <Spinner /> {pausing ? "Pausing…" : "Resuming…"}
+      </button>
+    );
+  } else if (state === "ready") {
+    button = (
+      <button className="ghost" onClick={props.onPause}>
+        Pause
+      </button>
+    );
+  } else if (state === "paused" || state === "stopped") {
+    button = (
+      <button className="ghost" onClick={props.onResume}>
+        Resume
+      </button>
+    );
+  }
   return (
     <div className="meta">
+      {props.error && (
+        <span className="meta-error" title={props.error}>
+          {props.error}
+        </span>
+      )}
       {sandbox.sandbox?.name && <span>{sandbox.sandbox.name}</span>}
-      <span className={`state state-${sandbox.state}`}>● {sandbox.state}</span>
+      <span className={`state state-${shown}`}>● {shown}</span>
       {sandbox.expiresAt !== null && <span title="The demo deletes the sandbox then">{clock(sandbox.expiresAt - now)}</span>}
-      {sandbox.state === "ready" && (
-        <button className="ghost" disabled={props.busy} onClick={props.onPause}>
-          Pause
-        </button>
-      )}
-      {(sandbox.state === "paused" || sandbox.state === "stopped") && (
-        <button className="ghost" disabled={props.busy} onClick={props.onResume}>
-          Resume
-        </button>
-      )}
+      {button}
     </div>
   );
 }
@@ -411,6 +449,7 @@ function Terminal({ ready, onRun }: { ready: boolean; onRun: (command: string) =
 
 function Desktop(props: {
   sandbox: Sandbox | null | undefined;
+  pending: Pending;
   error: string | null;
   onRetry: () => void;
   onResume: () => void;
@@ -419,6 +458,7 @@ function Desktop(props: {
   const desktop = useAction(api.box.desktop);
   const [link, setLink] = useState<{ id: string; url: string } | null>(null);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkAttempt, setLinkAttempt] = useState(0);
   const asking = useRef(false);
   const { sandbox } = props;
   const id = sandbox?.sandboxId;
@@ -437,8 +477,9 @@ function Desktop(props: {
       .then((result) => setLink({ id, url: result.url }))
       .catch((error) => setLinkError(message(error)))
       .finally(() => (asking.current = false));
-  }, [ready, id, link, desktop]);
+  }, [ready, id, link, desktop, linkAttempt]);
 
+  const state = sandbox?.state;
   let overlay: ReactNode = null;
   if (props.error && !sandbox) {
     overlay = (
@@ -449,25 +490,50 @@ function Desktop(props: {
         </button>
       </>
     );
-  } else if (!sandbox || sandbox.state === "creating" || sandbox.state === "starting") {
+  } else if (!sandbox || state === "creating") {
     overlay = (
       <p>
         <Spinner /> Starting your sandbox…
       </p>
     );
-  } else if (sandbox.state === "paused" || sandbox.state === "stopped") {
+  } else if (props.pending === "resume" || state === "starting") {
+    overlay = (
+      <p>
+        <Spinner /> {props.pending === "resume" ? "Resuming…" : "Starting your sandbox…"}
+      </p>
+    );
+  } else if (props.pending === "pause" || state === "pausing" || state === "stopping") {
+    overlay = (
+      <p>
+        <Spinner /> Pausing…
+      </p>
+    );
+  } else if (state === "paused" || state === "stopped") {
     overlay = (
       <>
-        <p>The sandbox is {sandbox.state}.</p>
+        <p>The sandbox is {state}.</p>
         <button className="ghost" onClick={props.onResume}>
           Resume
         </button>
       </>
     );
-  } else if (sandbox.state === "error") {
-    overlay = <p>{sandbox.lastError ?? `The sandbox is ${sandbox.state}.`}</p>;
+  } else if (state === "error") {
+    overlay = <p>{sandbox.lastError ?? "The sandbox is in error."}</p>;
   } else if (linkError) {
-    overlay = <p>{linkError}</p>;
+    overlay = (
+      <>
+        <p>{linkError}</p>
+        <button
+          className="ghost"
+          onClick={() => {
+            setLinkError(null);
+            setLinkAttempt((n) => n + 1);
+          }}
+        >
+          Try again
+        </button>
+      </>
+    );
   } else if (!link) {
     overlay = (
       <p>

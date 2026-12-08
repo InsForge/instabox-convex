@@ -5,9 +5,8 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, query, type ActionCtx } from "./_generated/server";
 import { instabox } from "./instabox";
-import { hold, LIFETIME_MS, release, remove as removeSandbox } from "./slots";
+import { hold, LIFETIME_MS, release } from "./slots";
 
-const key = v.literal("main");
 const MAX_COMMAND_CHARS = 2_000;
 const COMMAND_TIMEOUT_SECONDS = 30;
 const MAX_OUTPUT_CHARS = 20_000;
@@ -107,13 +106,4 @@ export const resume = action({
 export const refresh = action({
   args: {},
   handler: (ctx) => asVisitor(ctx, (ownerId) => instabox.refresh(ctx, { ownerId, key: "main" })),
-});
-
-export const remove = action({
-  args: { key },
-  handler: (ctx, args) =>
-    asVisitor(ctx, async (ownerId) => {
-      await removeSandbox(ctx, ownerId, args.key);
-      return null;
-    }),
 });

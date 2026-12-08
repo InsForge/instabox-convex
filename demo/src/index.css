@@ -94,8 +94,9 @@ button:disabled {
   font-weight: 500;
 }
 
-main {
-  padding-bottom: 80px;
+/* main.wrap, not main: .wrap sets the padding too and would win. */
+main.wrap {
+  padding-bottom: 96px;
 }
 
 /* Hero */
@@ -182,11 +183,19 @@ main {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
+.meta-error {
+  color: var(--red);
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .state-ready {
   color: var(--green);
 }
 .state-creating,
 .state-starting,
+.state-resuming,
 .state-pausing,
 .state-stopping {
   color: var(--amber);
@@ -195,6 +204,9 @@ main {
   color: var(--red);
 }
 .ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 12px;
   color: var(--text);
   background: transparent;
@@ -204,6 +216,15 @@ main {
 }
 .ghost:hover:not(:disabled) {
   border-color: rgba(255, 255, 255, 0.25);
+}
+/* A button that is waiting keeps full contrast: the spinner says it is busy. */
+.ghost[aria-busy="true"]:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+.ghost .spinner {
+  width: 10px;
+  height: 10px;
 }
 .primary {
   font-size: 13px;
@@ -423,6 +444,8 @@ main {
   text-align: center;
   font-size: 14px;
   color: var(--muted);
+  /* Pausing… shows over the desktop until it goes. */
+  background: rgba(0, 0, 0, 0.72);
 }
 .overlay p {
   margin: 0;

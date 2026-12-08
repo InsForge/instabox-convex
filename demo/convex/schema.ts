@@ -33,4 +33,9 @@ export default defineSchema({
     reply: v.optional(v.string()),
     error: v.optional(v.string()),
   }).index("by_owner", ["ownerId"]),
+  /** How many requests a visitor has made to the agent. Unlike `turns`, a new sandbox does not clear it. */
+  usage: defineTable({
+    ownerId: v.string(),
+    requests: v.number(),
+  }).index("by_owner", ["ownerId"]),
 });

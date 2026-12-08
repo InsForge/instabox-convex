@@ -4,7 +4,7 @@ import { anthropic } from "@ai-sdk/anthropic";
 import { openai } from "@ai-sdk/openai";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { createAiSdkTools } from "@instabox-sh/convex/ai";
-import { generateText, isStepCount, type LanguageModel, type ModelMessage } from "ai";
+import { generateText, isStepCount, type LanguageModel, type ModelMessage, type ToolSet } from "ai";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
@@ -12,10 +12,17 @@ import { options } from "./box";
 import { instabox } from "./instabox";
 
 const MAX_PROMPT_CHARS = 2_000;
-// A public demo pays for every model call, so each visitor gets a few requests.
-const MAX_TURNS = 20;
-const MAX_STEPS = 12;
+// A public demo pays for every model call, so each visitor gets a few requests, also across new sandboxes.
+const MAX_REQUESTS = 20;
+// Counted per tool execution: a model can ask for several tools in one step.
+const MAX_TOOL_CALLS = 12;
 const COMMAND_TIMEOUT_SECONDS = 60;
+// A tool may wait this long for a paused sandbox to be ready (the component's default is 120).
+const READY_TIMEOUT_SECONDS = 60;
+// Tools stop this long before the sandbox's 10 minutes end. Only an expired slot is deleted (by the sweep, or
+// by a replacement), so a tool that passed the check cannot have its sandbox deleted while it waits for it.
+// Without this, the tool would create a new sandbox under the key that no slot counts.
+const TOOL_MARGIN_MS = 2 * 60_000;
 
 const SYSTEM = `You work in the user's InstaBox sandbox, a Linux VM in the cloud. The user watches its desktop next to this chat.
 
@@ -50,7 +57,7 @@ export const turns = query({
     return await ctx.db
       .query("turns")
       .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
-      .take(MAX_TURNS);
+      .take(MAX_REQUESTS);
   },
 });
 
@@ -63,27 +70,38 @@ export const ask = mutation({
     if (!prompt) throw new ConvexError("Ask the agent something.");
     if (prompt.length > MAX_PROMPT_CHARS) throw new ConvexError("That request is too long for the demo.");
     if (!hasModel()) throw new ConvexError("The demo has no model key: set ANTHROPIC_API_KEY or OPENAI_API_KEY.");
-    // The tools would create a sandbox if there were none; only one the demo counts may be used.
+    // The tools work only on the sandbox this slot counts; run() checks it again before each tool.
     const slot = await ctx.db
       .query("slots")
       .withIndex("by_owner_key", (q) => q.eq("ownerId", ownerId).eq("key", "main"))
-      .first();
-    if (!slot) throw new ConvexError("Start your sandbox first.");
-    const earlier = await ctx.db
+      .unique();
+    if (!slot || slot.releasing !== undefined) throw new ConvexError("Start your sandbox first.");
+    if (slot.expiresAt - Date.now() < TOOL_MARGIN_MS) {
+      throw new ConvexError("Your sandbox ends in under 2 minutes. Ask again when the new one is ready.");
+    }
+    const running = await ctx.db
       .query("turns")
       .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
-      .collect();
-    if (earlier.some((turn) => turn.state === "running")) throw new ConvexError("The agent is still working.");
-    if (earlier.length >= MAX_TURNS) throw new ConvexError(`The demo takes ${MAX_TURNS} requests per visitor.`);
+      .filter((q) => q.eq(q.field("state"), "running"))
+      .first();
+    if (running) throw new ConvexError("The agent is still working.");
+    const usage = await ctx.db
+      .query("usage")
+      .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
+      .unique();
+    const requests = usage?.requests ?? 0;
+    if (requests >= MAX_REQUESTS) throw new ConvexError(`The demo takes ${MAX_REQUESTS} requests per visitor.`);
+    if (usage) await ctx.db.patch(usage._id, { requests: requests + 1 });
+    else await ctx.db.insert("usage", { ownerId, requests: 1 });
     const id = await ctx.db.insert("turns", { ownerId, prompt, steps: [], state: "running" });
-    await ctx.scheduler.runAfter(0, internal.agent.run, { id });
+    await ctx.scheduler.runAfter(0, internal.agent.run, { id, slotId: slot._id });
     return id;
   },
 });
 
 export const run = internalAction({
-  args: { id: v.id("turns") },
-  handler: async (ctx, { id }) => {
+  args: { id: v.id("turns"), slotId: v.id("slots") },
+  handler: async (ctx, { id, slotId }) => {
     const { turn, earlier } = await ctx.runQuery(internal.agent.load, { id });
     if (!turn || turn.state !== "running") return;
     const model = languageModel();
@@ -97,19 +115,25 @@ export const run = internalAction({
       messages.push({ role: "assistant", content: before.reply ?? "I could not finish that." });
     }
     messages.push({ role: "user", content: turn.prompt });
-    const tools = createAiSdkTools(instabox, ctx, {
-      ownerId: turn.ownerId,
-      key: "main",
-      create: options,
-      commandTimeoutSeconds: COMMAND_TIMEOUT_SECONDS,
-    });
+    const limited = limitTools(
+      createAiSdkTools(instabox, ctx, {
+        ownerId: turn.ownerId,
+        key: "main",
+        create: options,
+        commandTimeoutSeconds: COMMAND_TIMEOUT_SECONDS,
+        readyTimeoutSeconds: READY_TIMEOUT_SECONDS,
+      }),
+      MAX_TOOL_CALLS,
+      () => ctx.runQuery(internal.agent.usable, { id, slotId }),
+    );
     try {
       const result = await generateText({
         model,
         system: SYSTEM,
         messages,
-        tools,
-        stopWhen: isStepCount(MAX_STEPS),
+        tools: limited.tools,
+        // Each step but the last runs tools, so this bound follows from the tool limit; stopped() ends it sooner.
+        stopWhen: [isStepCount(MAX_TOOL_CALLS + 1), () => limited.stopped() !== null],
         onToolExecutionStart: async ({ toolCall }) => {
           await ctx.runMutation(internal.agent.step, {
             id,
@@ -129,11 +153,61 @@ export const run = internalAction({
           });
         },
       });
-      await ctx.runMutation(internal.agent.finish, { id, reply: result.text.trim() || "Done." });
+      const stopped = limited.stopped();
+      if (stopped) await ctx.runMutation(internal.agent.finish, { id, error: stopped });
+      else await ctx.runMutation(internal.agent.finish, { id, reply: result.text.trim() || "Done." });
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       await ctx.runMutation(internal.agent.finish, { id, error: text.split("\n")[0].slice(0, 300) });
     }
+  },
+});
+
+/**
+ * Wrap tools so that each execution first counts toward `max` and asks `check`. A call past the limit, or one
+ * `check` refuses (it returns why), does not run: the model gets an error, and `stopped()` returns the reason so
+ * the request ends after this step. Parallel calls in one step each count.
+ */
+export function limitTools(tools: ToolSet, max: number, check: () => Promise<string | null>) {
+  let calls = 0;
+  let reason: string | null = null;
+  const stop = (why: string): never => {
+    reason ??= why;
+    throw new Error(why);
+  };
+  const limited: ToolSet = {};
+  for (const [name, original] of Object.entries(tools)) {
+    const execute = original.execute;
+    if (!execute) {
+      limited[name] = original;
+      continue;
+    }
+    limited[name] = {
+      ...original,
+      execute: async (input: unknown, options: Parameters<typeof execute>[1]) => {
+        if (reason) stop(reason);
+        calls += 1;
+        if (calls > max) stop(`The demo allows ${max} tool calls per request.`);
+        const refused = await check();
+        if (refused) stop(refused);
+        return await execute(input, options);
+      },
+    } as typeof original;
+  }
+  return { tools: limited, stopped: () => reason };
+}
+
+/** Whether a tool of this request may run now. Null: yes. Otherwise why not. */
+export const usable = internalQuery({
+  args: { id: v.id("turns"), slotId: v.id("slots") },
+  returns: v.union(v.string(), v.null()),
+  handler: async (ctx, { id, slotId }) => {
+    const turn = await ctx.db.get(id);
+    if (!turn || turn.state !== "running") return "The request was stopped.";
+    const slot = await ctx.db.get(slotId);
+    if (!slot || slot.releasing !== undefined) return "The sandbox of this request is gone.";
+    if (slot.expiresAt - Date.now() < TOOL_MARGIN_MS) return "The sandbox's 10 minutes are almost over.";
+    return null;
   },
 });
 
@@ -187,7 +261,7 @@ export const finish = internalMutation({
   },
 });
 
-/** A new sandbox starts a new conversation: the old one talks about files that are gone. */
+/** A new sandbox starts a new conversation: the old one talks about files that are gone. `usage` stays. */
 export const clear = internalMutation({
   args: { ownerId: v.string() },
   handler: async (ctx, { ownerId }) => {

@@ -4,13 +4,13 @@
 // A slot row is one generation of a visitor's sandbox. The component deletes by (ownerId, key), not by
 // generation, so these rules keep a delete on the generation it was meant for:
 // - A key has at most one slot row. A new row is made only when there is none.
-// - Whoever deletes a sandbox (the sweep, a replacement, the remove action) first claims its row by ID. One
+// - Whoever deletes a sandbox (the sweep, or a replacement) first claims its row by ID. One
 //   claim at a time; a stale reader finds the row gone or claimed and does nothing.
 // - The row is removed only after the delete succeeds. Until then it counts toward the cap, and no new
 //   sandbox can start under its key.
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import { internalAction, internalMutation, internalQuery, type ActionCtx } from "./_generated/server";
 import { instabox } from "./instabox";
 
@@ -85,15 +85,6 @@ export const free = internalMutation({
   },
 });
 
-export const find = internalQuery({
-  args: slotArgs,
-  handler: async (ctx, args) =>
-    await ctx.db
-      .query("slots")
-      .withIndex("by_owner_key", (q) => q.eq("ownerId", args.ownerId).eq("key", args.key))
-      .unique(),
-});
-
 /**
  * Delete the sandbox of one slot row and remove the row. Does nothing (false) if the row is gone or another
  * caller is deleting it. A create whose answer was lost is deleted too (the component resends it to learn the
@@ -120,14 +111,6 @@ export async function hold(ctx: ActionCtx, ownerId: string, key: string) {
     slot = await ctx.runMutation(internal.slots.take, { ownerId, key });
   }
   return slot;
-}
-
-/** The remove action: delete the visitor's sandbox under the claim of its row. */
-export async function remove(ctx: ActionCtx, ownerId: string, key: string) {
-  const slot: Doc<"slots"> | null = await ctx.runQuery(internal.slots.find, { ownerId, key });
-  if (slot) await release(ctx, slot._id);
-  // No row: nothing counts for this key, and no other caller deletes it.
-  else await instabox.destroy(ctx, { ownerId, key });
 }
 
 export const due = internalQuery({

@@ -96,12 +96,4 @@ describe("slots", () => {
     expect(await slots()).toEqual([]);
     expect(fake.destroyed).toEqual(["u1/main"]);
   });
-
-  test("Delete removes the visitor's row with its sandbox", async () => {
-    const { slot, slots, visitor } = setup();
-    await slot("u1", "main", Date.now() + MINUTE);
-    await visitor("u1").action(api.box.remove, { key: "main" });
-    expect(fake.destroyed).toEqual(["u1/main"]);
-    expect(await slots()).toEqual([]);
-  });
 });
