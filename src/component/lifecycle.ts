@@ -335,6 +335,30 @@ async function waitForOperation(operationId: string) {
 }
 
 /** Follows a sandbox through a change so `get` and `list` stay live without the app polling. */
+/**
+ * Read a sandbox's live state into its record, once: a webhook said it changed. This is no settle loop round,
+ * so it starts a loop only when the sandbox is settling and none follows it. A failed read is left to the
+ * settle loop, which retries.
+ */
+export const observe = internalAction({
+  args: { id: v.id("sandboxes") },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const record: SandboxRecord | null = await ctx.runQuery(internal.sandboxes.byId, { id: args.id });
+    if (!record?.sandboxId) return null;
+    let machine: Machine | null;
+    try {
+      machine = await getMachineOrNull(record.sandboxId);
+    } catch {
+      await ctx.runMutation(internal.sandboxes.follow, { id: record._id });
+      return null;
+    }
+    if (machine) await ctx.runMutation(internal.sandboxes.sync, { id: record._id, sandbox: summarize(machine) });
+    else await ctx.runMutation(internal.sandboxes.gone, { id: record._id });
+    return null;
+  },
+});
+
 export const settle = internalAction({
   /** `force`: read even if the cached state is not settling (a read after an accepted change failed). */
   args: { id: v.id("sandboxes"), attempt: v.number(), force: v.optional(v.boolean()) },

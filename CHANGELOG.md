@@ -6,6 +6,9 @@
   `@instabox-sh/convex/ai` (`createAiSdkTools`, for the Vercel AI SDK). Tools: runCommand, startJob, readJob,
   readFile, writeFile, listFiles, publishPort. Each call creates, resumes or waits for the sandbox first.
   `@convex-dev/agent` and `ai` are optional peer dependencies.
+- Webhooks: a `/webhook` HTTP route (mount it with `httpPrefix`) takes instabox webhook deliveries, checks their
+  signature with `INSTABOX_WEBHOOK_SECRET`, and reads the named sandbox again, so idle pauses and changes made
+  outside the component show in the record as they happen.
 
 ## 0.1.0
 
