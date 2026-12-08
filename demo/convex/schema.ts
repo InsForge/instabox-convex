@@ -17,4 +17,20 @@ export default defineSchema({
   })
     .index("by_owner_key", ["ownerId", "key"])
     .index("by_expiry", ["expiresAt"]),
+  /** One request to the agent (agent.ts) and what it did. */
+  turns: defineTable({
+    ownerId: v.string(),
+    prompt: v.string(),
+    steps: v.array(
+      v.object({
+        callId: v.string(),
+        tool: v.string(),
+        detail: v.string(),
+        state: v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
+      }),
+    ),
+    state: v.union(v.literal("running"), v.literal("done"), v.literal("failed")),
+    reply: v.optional(v.string()),
+    error: v.optional(v.string()),
+  }).index("by_owner", ["ownerId"]),
 });

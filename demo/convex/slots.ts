@@ -1,10 +1,10 @@
 // Limits for a public demo: each sandbox lives 10 minutes, and only DEMO_MAX_SANDBOXES (default 10) run at
-// once across all visitors. Each visitor has at most two: "main" and its fork.
+// once across all visitors. Each visitor has one, under the key "main".
 //
 // A slot row is one generation of a visitor's sandbox. The component deletes by (ownerId, key), not by
 // generation, so these rules keep a delete on the generation it was meant for:
 // - A key has at most one slot row. A new row is made only when there is none.
-// - Whoever deletes a sandbox (the sweep, a replacement, the Delete button) first claims its row by ID. One
+// - Whoever deletes a sandbox (the sweep, a replacement, the remove action) first claims its row by ID. One
 //   claim at a time; a stale reader finds the row gone or claimed and does nothing.
 // - The row is removed only after the delete succeeds. Until then it counts toward the cap, and no new
 //   sandbox can start under its key.
@@ -122,7 +122,7 @@ export async function hold(ctx: ActionCtx, ownerId: string, key: string) {
   return slot;
 }
 
-/** The Delete button: delete the visitor's sandbox under the claim of its row. */
+/** The remove action: delete the visitor's sandbox under the claim of its row. */
 export async function remove(ctx: ActionCtx, ownerId: string, key: string) {
   const slot: Doc<"slots"> | null = await ctx.runQuery(internal.slots.find, { ownerId, key });
   if (slot) await release(ctx, slot._id);
