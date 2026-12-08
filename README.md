@@ -4,7 +4,7 @@
 
 <!-- START: Include on https://convex.dev/components -->
 
-Run [instabox](https://instabox.sh) sandboxes from your Convex backend. A sandbox is a cloud Linux machine: a
+Run [instabox](https://instabox.sh) sandboxes from your Convex app. A sandbox is a cloud Linux machine: a
 Firecracker microVM with 4 vCPUs, 8 GiB of memory, root, Docker and a desktop with a browser. It pauses when idle
 and resumes where it left off.
 
@@ -45,9 +45,6 @@ import { components } from "./_generated/api";
 
 export const instabox = new Instabox(components.instabox);
 ```
-
-Every method takes `ctx` first. `get` and `list` are queries. The other methods call instabox, so they run in
-actions.
 
 Your app names each sandbox with an `ownerId` and a `key`. The component has no auth of its own, so take
 `ownerId` from `ctx.auth`, never from a client argument:
@@ -90,13 +87,35 @@ export const run = action({
 const sandbox = useQuery(api.workspace.status); // creating -> starting -> ready
 ```
 
-The examples below use `const sandbox = { ownerId, key: "workspace" }`.
+If the owner already has a sandbox for the key, `create` returns it. A retry after a lost answer gets the same
+sandbox too, so `create` never makes two.
 
-### Sandbox lifecycle
+### API
+
+Every method takes `ctx` first. `get` and `list` are queries. The other methods call instabox, so they run in
+actions.
+
+| Method | What it does |
+| --- | --- |
+| `create` | Make the sandbox, or return the one the owner already has for the key |
+| `get` / `list` | Read records. They make no instabox call and update live |
+| `refresh` | Read the live state from instabox into the record |
+| `pause` / `resume` | Pause or resume. A paused sandbox keeps its memory and stops compute billing |
+| `stop` | Shut down. Files are kept |
+| `fork` | Copy the disks into a new sandbox under `newKey` |
+| `destroy` | Delete the sandbox and its record. Its snapshots are kept |
+| `exec` | Run a command with `bash -lc` and wait. A non-zero exit is a result, not an error |
+| `spawn` / `jobStatus` / `killJob` | Start a background job with no time limit, read its output, end it |
+| `readFile` / `writeFile` / `listFiles` | Read, write and list files. Use `encoding: "base64"` for binary files |
+| `publishPort` / `unpublishPort` | Give a port an HTTPS URL, or remove it. Public unless `access: "private"` |
+| `desktopLink` | Start the desktop and get a short-lived link for an iframe. View-only unless `viewOnly: false` |
+
+### Create options
 
 ```ts
 await instabox.create(ctx, {
-  ...sandbox,
+  ownerId,
+  key: "workspace",
   options: {
     template: "agent-browser",        // the default: a desktop with a browser
     autoSuspendAfterSeconds: 600,     // pause after 10 idle minutes (instabox's default is 30)
@@ -106,78 +125,16 @@ await instabox.create(ctx, {
 });
 ```
 
-It also takes `name`, `snapshotId`, `metadata`, `archiveSeconds`, `maxRunMinutes`, `vault`, and `vcpus` with
-`memMiB`.
+`create` also takes `name`, `snapshotId`, `metadata`, `archiveSeconds`, `maxRunMinutes`, `vault`, and `vcpus`
+with `memMiB`.
 
-If the owner already has a sandbox for the key, `create` returns it. A retry after a lost answer gets the same
-sandbox too, so `create` never makes two.
-
-```ts
-await instabox.pause(ctx, sandbox);   // keeps memory and running programs; compute billing stops
-await instabox.resume(ctx, sandbox);  // runs a paused or stopped sandbox again
-await instabox.stop(ctx, sandbox);    // shuts down: files are kept, programs end
-await instabox.refresh(ctx, sandbox); // reads the live state from instabox into the record
-await instabox.fork(ctx, { ...sandbox, newKey: "workspace-copy" }); // copies the disks into a new sandbox
-await instabox.destroy(ctx, sandbox); // deletes the sandbox and its record; its snapshots are kept
-```
-
-### Reactive state
-
-`get` and `list` read the component's table. They make no instabox call and update live. `list` returns 100
-records by default and 500 at most.
+### Sandbox state
 
 A record's `state` is `creating`, `starting`, `ready`, `pausing`, `paused`, `stopping`, `stopped`, `deleting`,
 `deleted` or `error`. Commands, files and ports work in `ready`. When a call starts a change, the component
 follows it and updates the record, so your app does not poll.
 
-### Run commands
-
-```ts
-const { exitCode, stdout, stderr } = await instabox.exec(ctx, { ...sandbox, command: "npm test" });
-```
-
-`exec` runs the command with `bash -lc` and waits for it. A non-zero exit is a result, not an error. It also takes
-`cwd`, `env`, `stdin` and `timeoutSeconds`.
-
-For a dev server or a long build, start a background job. It has no time limit:
-
-```ts
-const { jobId, pid } = await instabox.spawn(ctx, { ...sandbox, command: "npm run dev" });
-const { status, output, nextOffset } = await instabox.jobStatus(ctx, { ...sandbox, jobId, offset: 0 });
-await instabox.killJob(ctx, { ...sandbox, pid });
-```
-
-Pass `nextOffset` back as `offset` to read only new output.
-
-### Files
-
-```ts
-await instabox.writeFile(ctx, { ...sandbox, path: "app/notes.txt", content: "hello" });
-const text = await instabox.readFile(ctx, { ...sandbox, path: "app/notes.txt" });
-const { entries } = await instabox.listFiles(ctx, { ...sandbox, path: "app" });
-```
-
-A path is absolute, or relative to `/data/home`. Pass `encoding: "base64"` for binary files.
-
-### Ports and the desktop
-
-```ts
-const { url } = await instabox.publishPort(ctx, { ...sandbox, port: 3000 });
-const { url: desktop } = await instabox.desktopLink(ctx, { ...sandbox, viewOnly: false });
-```
-
-A published port is public. With `access: "private"`, a visitor needs the port's token: share the `tokenUrl` that
-`publishPort` returns. `unpublishPort` removes the URL.
-
-`desktopLink` starts the desktop and returns a short-lived link to it. Open it, or put it in an iframe. The link
-is view-only unless you pass `viewOnly: false`.
-
-### Errors
-
-Every failed call throws. A failed `create`, `fork`, `refresh`, `pause`, `resume`, `stop` or `destroy` also
-writes its message to the record's `lastError`, so your UI can show it.
-
-### Keeping records in sync (webhooks)
+### Webhooks
 
 The record follows every change made through the component. A change made elsewhere, like an idle pause or a
 stop from the CLI, shows at the next `refresh` or `create`. To get those changes as they happen, add an instabox
@@ -212,17 +169,23 @@ Check the setup with `instabox webhooks test wh_...`. The route checks each deli
 [Standard Webhooks](https://www.standardwebhooks.com/) signature, then reads the sandbox again. A repeated or late
 delivery does no harm. Until the secret is set, the route answers 500 and instabox retries.
 
+### Errors
+
+Every failed call throws. A failed `create`, `fork`, `refresh`, `pause`, `resume`, `stop` or `destroy` also
+writes its message to the record's `lastError`, so your UI can show it.
+
+### Limits
+
+- `exec` waits 60 s by default and 600 s at most. Use `spawn` for longer work.
+- `exec` cuts stdout and stderr at 1 MiB each, and sets `truncated`.
+- `jobStatus` returns at most 512 KiB of output per call, and waits at most 25 s.
+- `readFile` returns at most 4 MiB. `listFiles` returns at most 5000 entries.
+- `list` returns 100 records by default, and 500 at most.
+
 ### Multi-tenant safety
 
 A sandbox gets none of your account's Vault items unless you pass `vault: true`. For sandboxes your users drive,
 pass each one only what it needs in `env`. `metadata` is stored as plain text, so keep secrets out of it.
-
-### Limits
-
-- `exec` waits 60 s by default and 600 s at most. Use a background job for longer work.
-- `exec` cuts stdout and stderr at 1 MiB each, and sets `truncated`.
-- `jobStatus` returns at most 512 KiB of output per call.
-- `readFile` returns at most 4 MiB. `listFiles` returns at most 5000 entries.
 
 ## AI agent tools
 
