@@ -72,6 +72,9 @@
     "convex": "^1.51.1",
     "convex-test": "^0.0.76",
     "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
   }
 }
