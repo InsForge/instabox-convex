@@ -1,22 +1,62 @@
 # Releasing `@instabox-sh/convex`
 
-Publish from a maintainer's computer, never from an agent.
+`.github/workflows/release.yml` publishes from main with no human step, the way the instabox CLI is published.
+Each push to main that changes what the package ships since the last `npm-v*` tag publishes the next version
+and tags its commit `npm-v<version>`. What the package ships: `src` without tests and the test fake,
+`package.json`, the TypeScript configs, the release scripts and the workflow.
+
+The workflow has four jobs, so each credential is in one job that runs only what it needs. `build` tests, builds
+and packs with no credential. `publish` checks the tarball's sha256 and runs `npm publish` on it, with npm
+trusted publishing (no npm token) and provenance. `tag` makes the tag. Nobody publishes from a computer.
+
+## Versions
+
+`package.json` names a line. The first publish on a line is that version. Each later merge ships the next patch:
+0.2.0, 0.2.1, 0.2.2 … (`scripts/next-version.mjs`). The repository keeps the line's version; each published
+package has its own version, and USER_AGENT to match.
+
+- To start a new line, in a pull request: `npm version 0.3.0 --no-git-tag-version` (its `version` script sets
+  USER_AGENT to match), and a `## 0.3.0` section in `CHANGELOG.md`.
+- A prerelease (`0.3.0-rc.1`) is published as written, under the `next` dist-tag.
+- Write each change in `CHANGELOG.md`, under the newest section, in the pull request that makes it.
+- A README-only change waits for the next release. To publish one now, run the workflow by hand with `force`
+  (Actions → npm release → Run workflow).
+
+## Before merging a change to how the component talks to instabox
+
+CI runs the unit tests, not real sandboxes. Run the end-to-end test on the pull request's branch:
 
 ```sh
-git checkout main && git pull --ff-only
 npm ci
-npm test
 # Real sandboxes on your instabox account (a few minutes, all deleted at the end):
 CONVEX_AGENT_MODE=anonymous npx convex init        # first time only
 npx convex env set INSTABOX_API_KEY ibk_...        # first time only
 npx convex env set INSTABOX_WEBHOOK_SECRET whsec_... # first time only; the same value in .env tests the webhook route
 npx convex dev                                     # keep it running; in a second terminal:
 npm run e2e                                        # then stop `convex dev` with Ctrl-C
-npm run build && npm pack --dry-run
-npm version patch                                  # its `version` script sets USER_AGENT in the same commit
-npm publish --access public
-git push --follow-tags
 ```
+
+## One-time setup
+
+1. GitHub, Settings → Environments → New environment `npm`. Under "Deployment branches and tags", choose
+   "Selected branches and tags" and add `main`.
+2. npmjs.com, the package's Settings → Trusted publishing → GitHub Actions: organization `InsForge`, repository
+   `instabox-convex`, workflow filename `release.yml`, environment `npm`.
+3. After the first publish works: Publishing access → "Require two-factor authentication and disallow tokens",
+   so only the workflow can publish.
+
+0.1.0 was published by hand (tag `v0.1.0`). The workflow's tags are `npm-v*`. Its first run finds none and
+publishes.
+
+## When a run fails
+
+- `build` failed: fix it in a pull request. The merge publishes.
+- `publish` failed (for example, trusted publishing is not set up yet): fix the cause, then re-run the failed
+  jobs.
+- `tag` failed after the publish: re-run. The run finds the version npm already has from this commit (npm
+  records the commit) and only makes the tag.
+
+## The Convex directory
 
 Then list it in the Convex directory: run the preflight at https://www.convex.dev/components/submit/check and
 submit at https://www.convex.dev/components/submit (public repo + npm package required). Category: Sandboxes.

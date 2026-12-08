@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - Add AI agent tools. `createAgentTools` from `@instabox-sh/convex/agent` works with Convex Agent and gives each
   thread its own sandbox. `createAiSdkTools` from `@instabox-sh/convex/ai` works with the Vercel AI SDK.
