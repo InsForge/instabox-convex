@@ -2,7 +2,7 @@ import { env } from "./_generated/server.js";
 import type { recordState, sandboxInfo } from "./schema.js";
 
 export const DEFAULT_API_URL = "https://api.instabox.sh";
-/** `npm version` updates it (scripts/sync-version.mjs); a test checks it matches package.json. */
+/** `npm version` updates it (scripts/sync-version.mjs); CI checks it matches package.json (`--check`). */
 export const USER_AGENT = "instabox-convex/0.1.0";
 /** HOME in an instabox sandbox. A relative path resolves against it. */
 export const HOME = "/data/home";

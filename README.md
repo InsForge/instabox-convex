@@ -100,7 +100,7 @@ Every call names a sandbox by `{ ownerId, key }`, except `list`, which takes `{ 
 | `destroy` | Permanently delete the sandbox (its snapshots are kept) and forget the record. A create that is still running, or that lost its answer, is found and its sandbox deleted too. |
 | `exec({ command, cwd?, env?, timeoutSeconds?, stdin? })` | Run with `bash -lc` and wait, up to 600 s (instabox refuses a longer `timeoutSeconds`). A non-zero exit is a result, not an error. |
 | `spawn({ command })` → `jobStatus({ jobId, offset?, waitSeconds? })`, `killJob({ pid })` | A background command with no time limit (dev server, long build, agent run) and its output. The instabox CLI sees the same jobs: `instabox jobs logs <sandbox> <jobId>`. |
-| `readFile({ path, encoding? })` | `utf8` (default) or `base64`. Returns at most 4 MiB. |
+| `readFile({ path, encoding? })` | `utf8` (default) or `base64`. A file over 4 MiB throws; read larger files with the instabox SDK or CLI. |
 | `writeFile({ path, content, encoding?, mode? })` | `content` is `utf8` (default) or `base64`. Missing parent directories are made. |
 | `listFiles({ path? })` | List a directory (default HOME). |
 | `publishPort({ port, access?, rotateToken? })`, `unpublishPort({ port })` | An HTTPS URL for a port. `public` (default), or `private`: `tokenUrl` is the link to share, returned when the token is made or rotated (`rotateToken`). |

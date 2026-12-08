@@ -10,7 +10,10 @@ const instabox = new Instabox(components.instabox);
 // takes ownerId from ctx.auth, never from its arguments: see "Use it" in the README.
 const ref = { ownerId: v.string(), key: v.string() };
 
-/** Reactive: creating -> starting -> ready shows up here without polling. */
+/**
+ * The cached record. In a real app, a public query like this one (owner from ctx.auth) is reactive: `useQuery`
+ * shows creating -> starting -> ready without polling. This internal one is read with `npx convex run`.
+ */
 export const status = internalQuery({
   args: ref,
   handler: async (ctx, args) => instabox.get(ctx, args),
