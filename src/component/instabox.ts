@@ -2,7 +2,8 @@ import { env } from "./_generated/server.js";
 import type { recordState, sandboxInfo } from "./schema.js";
 
 export const DEFAULT_API_URL = "https://api.instabox.sh";
-const USER_AGENT = "instabox-convex/0.1.0";
+/** `npm version` updates it (scripts/sync-version.mjs); a test checks it matches package.json. */
+export const USER_AGENT = "instabox-convex/0.1.0";
 /** HOME in an instabox sandbox. A relative path resolves against it. */
 export const HOME = "/data/home";
 
@@ -14,7 +15,6 @@ export class InstaboxApiError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
-    readonly retryable = false,
   ) {
     super(`instabox API ${status} ${code}: ${message}`);
     this.name = "InstaboxApiError";
@@ -70,7 +70,7 @@ export async function api<T = Record<string, unknown>>(
   return (text ? JSON.parse(text) : {}) as T;
 }
 
-/** instabox answers errors as { error: { code, message, retryable } }. */
+/** instabox answers errors as { error: { code, message } }. */
 async function toError(response: Response): Promise<InstaboxApiError> {
   const text = await response.text();
   let error: Record<string, unknown> = {};
@@ -83,8 +83,7 @@ async function toError(response: Response): Promise<InstaboxApiError> {
   return new InstaboxApiError(
     response.status,
     String(error.code ?? "instabox_api_error"),
-    String(error.message ?? response.statusText),
-    error.retryable === true,
+    String(error.message || response.statusText || "no details"),
   );
 }
 

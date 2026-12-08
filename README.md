@@ -49,10 +49,10 @@ import { v } from "convex/values";
 
 const instabox = new Instabox(components.instabox);
 
-async function owner(ctx: { auth: { getUserIdentity(): Promise<{ subject: string } | null> } }) {
+async function owner(ctx: { auth: { getUserIdentity(): Promise<{ tokenIdentifier: string } | null> } }) {
   const user = await ctx.auth.getUserIdentity();
   if (!user) throw new Error("Not signed in");
-  return user.subject;
+  return user.tokenIdentifier; // unique across sign-in providers; `subject` alone is not
 }
 
 export const status = query({
@@ -85,23 +85,28 @@ Always derive `ownerId` from `ctx.auth`, never from client arguments. The compon
 
 ## API
 
-Every call names a sandbox by `{ ownerId, key }`.
+Every call names a sandbox by `{ ownerId, key }`, except `list`, which takes `{ ownerId, limit? }`.
 
 | Method | What it does |
 |---|---|
-| `get`, `list` | Reactive reads of the cached record (queries). |
+| `get` | Reactive read of one cached record (query). |
+| `list({ limit? })` | Reactive read of an owner's cached records (query): 100 by default, at most 500. |
 | `create({ options })` | Create, or return the existing sandbox for this key. Until a create gets its answer, a retry resends the first create's options. Options: `name`, `template` (default `agent-browser`), `snapshotId`, `env`, `metadata`, `autoSuspendAfterSeconds`, `archiveSeconds`, `deleteAfterSeconds`, `maxRunMinutes`, `vault`, `vcpus` + `memMiB`. |
 | `refresh` | Pull the live state from instabox, e.g. after an idle pause. |
 | `pause` | Keep memory and running programs; stop paying for compute. |
-| `resume` | Run a paused or stopped sandbox again. |
+| `resume` | Run a paused or stopped sandbox again. One deleted outside the component is marked `deleted`, and the call throws. |
 | `stop({ discardMemory? })` | Shut down; files are kept, programs end. |
 | `fork({ newKey, options? })` | Copy the sandbox's disks into a new sandbox under `newKey`. |
 | `destroy` | Permanently delete the sandbox (its snapshots are kept) and forget the record. A create that is still running, or that lost its answer, is found and its sandbox deleted too. |
-| `exec({ command, cwd?, env?, timeoutSeconds?, stdin? })` | Run with `bash -lc` and wait, up to 600 s. A non-zero exit is a result, not an error. |
+| `exec({ command, cwd?, env?, timeoutSeconds?, stdin? })` | Run with `bash -lc` and wait, up to 600 s (instabox refuses a longer `timeoutSeconds`). A non-zero exit is a result, not an error. |
 | `spawn({ command })` → `jobStatus({ jobId, offset?, waitSeconds? })`, `killJob({ pid })` | A background command with no time limit (dev server, long build, agent run) and its output. The instabox CLI sees the same jobs: `instabox jobs logs <sandbox> <jobId>`. |
-| `readFile`, `writeFile`, `listFiles` | `utf8` or `base64`. A relative path resolves against HOME, `/data/home`. Reads return at most 4 MiB. |
-| `publishPort({ port, access? })`, `unpublishPort` | An HTTPS URL for a port. `public` (default) or `private` with a token link. |
+| `readFile({ path, encoding? })` | `utf8` (default) or `base64`. Returns at most 4 MiB. |
+| `writeFile({ path, content, encoding?, mode? })` | `content` is `utf8` (default) or `base64`. Missing parent directories are made. |
+| `listFiles({ path? })` | List a directory (default HOME). |
+| `publishPort({ port, access?, rotateToken? })`, `unpublishPort({ port })` | An HTTPS URL for a port. `public` (default), or `private`: `tokenUrl` is the link to share, returned when the token is made or rotated (`rotateToken`). |
 | `desktopLink({ viewOnly?, ttlSeconds? })` | A short-lived link to watch (or use) the sandbox's desktop. Open it or put it in an iframe; no sign-in needed. |
+
+A file path is absolute, or relative to HOME (`/data/home`).
 
 The record's `state` is one of `creating`, `starting`, `ready`, `pausing`, `paused`, `stopping`, `stopped`,
 `deleting`, `deleted` and `error`. Exec, files and ports work in `ready`. The cached `sandbox` carries

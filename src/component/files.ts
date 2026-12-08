@@ -26,10 +26,7 @@ export const readFile = action({
       await response.body?.cancel();
       throw new Error(`${args.path} is ${length} bytes; readFile returns at most ${MAX_READ_BYTES}`);
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length > MAX_READ_BYTES) {
-      throw new Error(`${args.path} is ${bytes.length} bytes; readFile returns at most ${MAX_READ_BYTES}`);
-    }
+    const bytes = await readAtMost(response, MAX_READ_BYTES, args.path);
     if (args.encoding === "base64") return bytesToBase64(bytes);
     try {
       return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
@@ -38,6 +35,31 @@ export const readFile = action({
     }
   },
 });
+
+/** The body, read in chunks: a body without (or with a wrong) Content-Length stops once it passes `max`. */
+async function readAtMost(response: Response, max: number, path: string): Promise<Uint8Array> {
+  const reader = response.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel();
+      throw new Error(`${path} is over ${max} bytes; readFile returns at most ${max}`);
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.length;
+  }
+  return bytes;
+}
 
 /** Write a file (missing parent directories are made). `content` is text, or base64 with `encoding: "base64"`. */
 export const writeFile = action({

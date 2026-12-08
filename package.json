@@ -61,7 +61,8 @@
     "typecheck": "tsc --noEmit && tsc -p example/convex",
     "test": "vitest run --typecheck",
     "e2e": "node --env-file-if-exists=.env scripts/e2e.mjs",
-    "prepare": "npm run build"
+    "prepare": "npm run build",
+    "version": "node scripts/sync-version.mjs && git add src/component/instabox.ts"
   },
   "peerDependencies": {
     "convex": "^1.45.0"

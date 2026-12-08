@@ -63,6 +63,5 @@ export default defineSchema({
     /** Set while a settle loop follows the sandbox, so calls in a row start one loop, not one each. */
     settleAt: v.optional(v.number()),
   })
-    .index("by_owner_key", ["ownerId", "key"])
-    .index("by_sandbox", ["sandboxId"]),
+    .index("by_owner_key", ["ownerId", "key"]),
 });

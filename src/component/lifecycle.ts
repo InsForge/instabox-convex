@@ -75,6 +75,19 @@ async function sync(ctx: ActionCtx, record: SandboxRecord, machine: Machine): Pr
   return toPublic(synced);
 }
 
+/**
+ * Read a sandbox after instabox accepted a change to it. If the read fails, the settle loop follows the
+ * change instead, so the record does not stay on the old state.
+ */
+async function readAfterChange(ctx: ActionCtx, record: SandboxRecord, sandboxId: string): Promise<Machine> {
+  try {
+    return await getMachine(sandboxId);
+  } catch (error) {
+    await ctx.runMutation(internal.sandboxes.follow, { id: record._id });
+    throw error;
+  }
+}
+
 /** Run an instabox call for a record; a failure is written to the record so reactive UIs see it. */
 async function tracked<T>(ctx: ActionCtx, record: SandboxRecord, call: () => Promise<T>): Promise<T> {
   try {
@@ -185,7 +198,7 @@ async function provision(
         `instabox sandbox ${JSON.stringify(key)} was destroyed while it was being created; the new sandbox ${op.machineId} was deleted`,
       );
     }
-    return await sync(ctx, reserved, await getMachine(op.machineId));
+    return await sync(ctx, reserved, await readAfterChange(ctx, reserved, op.machineId));
   });
 }
 
@@ -201,7 +214,7 @@ async function change(
       body,
       headers: { "Idempotency-Key": crypto.randomUUID() },
     });
-    return await sync(ctx, record, await getMachine(record.sandboxId));
+    return await sync(ctx, record, await readAfterChange(ctx, record, record.sandboxId));
   });
 }
 
@@ -264,13 +277,21 @@ export const stop = action({
     ),
 });
 
-/** Run a paused or stopped sandbox again. Does nothing to one that is already running. */
+/**
+ * Run a paused or stopped sandbox again. Does nothing to one that is already running. A sandbox deleted outside
+ * this component is marked `deleted` (as `refresh` does), and the call throws; `create` makes a new one.
+ */
 export const resume = action({
   args: identity,
   returns: publicRecord,
   handler: async (ctx, args): Promise<PublicRecord> => {
     const record = await requireLinked(ctx, args.ownerId, args.key);
-    const machine = await tracked(ctx, record, () => getMachine(record.sandboxId));
+    const machine = await tracked(ctx, record, async () => {
+      const found = await getMachineOrNull(record.sandboxId);
+      if (found) return found;
+      await ctx.runMutation(internal.sandboxes.gone, { id: record._id });
+      throw new Error(`instabox sandbox ${JSON.stringify(args.key)} was deleted; create makes a new one`);
+    });
     if (machine.state === "suspended") return await change(ctx, record, "/resume");
     if (machine.state === "stopped") return await change(ctx, record, "/start");
     return await sync(ctx, record, machine);
@@ -315,13 +336,15 @@ async function waitForOperation(operationId: string) {
 
 /** Follows a sandbox through a change so `get` and `list` stay live without the app polling. */
 export const settle = internalAction({
-  args: { id: v.id("sandboxes"), attempt: v.number() },
+  /** `force`: read even if the cached state is not settling (a read after an accepted change failed). */
+  args: { id: v.id("sandboxes"), attempt: v.number(), force: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     const record: SandboxRecord | null = await ctx.runQuery(internal.sandboxes.byId, { id: args.id });
-    if (!record?.sandboxId || !record.sandbox || !isSettling(record.sandbox)) return null;
+    if (!record?.sandboxId) return null;
+    if (!args.force && (!record.sandbox || !isSettling(record.sandbox))) return null;
     try {
-      if (record.sandbox.operationId) await waitForOperation(record.sandbox.operationId);
+      if (record.sandbox?.operationId) await waitForOperation(record.sandbox.operationId);
       const machine = await getMachineOrNull(record.sandboxId);
       if (!machine) {
         await ctx.runMutation(internal.sandboxes.gone, { id: record._id });
@@ -335,7 +358,11 @@ export const settle = internalAction({
     } catch (error) {
       await ctx.runMutation(internal.sandboxes.fail, { id: record._id, error: errorMessage(error) });
       if (args.attempt < SETTLE_MAX_ATTEMPTS) {
-        await ctx.scheduler.runAfter(5_000, internal.lifecycle.settle, { id: args.id, attempt: args.attempt + 1 });
+        await ctx.scheduler.runAfter(5_000, internal.lifecycle.settle, {
+          id: args.id,
+          attempt: args.attempt + 1,
+          force: args.force,
+        });
       }
     }
     return null;

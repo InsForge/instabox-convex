@@ -28,6 +28,7 @@ function fakeInstabox() {
   let refuse: { status: number; code: string } | null = null;
   let dropNextCreate = false;
   let beforeCreateAnswer: (() => Promise<unknown>) | null = null;
+  let failMachineRead = false;
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   const error = (status: number, code: string) => json({ error: { code, message: code } }, status);
   const machine = () => ({
@@ -91,7 +92,13 @@ function fakeInstabox() {
       return json({ id: path.split("/").at(-1), machineId: ID, type: "create", state: "succeeded", error: null });
     }
     if (!box.exists) return error(404, "not_found");
-    if (method === "GET" && path === `/v1/machines/${ID}`) return json(machine());
+    if (method === "GET" && path === `/v1/machines/${ID}`) {
+      if (failMachineRead) {
+        failMachineRead = false;
+        return error(503, "unavailable");
+      }
+      return json(machine());
+    }
     if (method === "POST" && path === `/v1/machines/${ID}/suspend`) {
       return begin("suspending", { state: "suspended", ready: false }, "suspend");
     }
@@ -124,6 +131,17 @@ function fakeInstabox() {
       const file = url.searchParams.get("path");
       if (file === "/data/home/notes.txt") return new Response("ship it\n");
       if (file === "/data/home/logo.png") return new Response(new Uint8Array([0xff, 0xfe, 0x00]));
+      if (file === "/data/home/big.bin") {
+        // 5 MiB in 1 MiB chunks, with no Content-Length.
+        let sent = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (sent++ < 5) controller.enqueue(new Uint8Array(1 << 20));
+            else controller.close();
+          },
+        });
+        return new Response(stream);
+      }
       return error(404, "not_found");
     }
     if (method === "PUT" && path === `/v1/machines/${ID}/files`) {
@@ -141,7 +159,12 @@ function fakeInstabox() {
       });
     }
     if (method === "POST" && path === `/v1/machines/${ID}/ports`) {
-      return json({ id: "pp_1", machineId: ID, port: 8000, name: "Port 8000", url: `https://8000-box.instabox.dev`, access: "public", createdAt: "x" }, 201);
+      const { access } = body as { access?: string };
+      const port = { id: "pp_1", machineId: ID, port: 8000, name: "Port 8000", url: `https://8000-box.instabox.dev`, createdAt: "x" };
+      if (access === "private") {
+        return json({ ...port, access, token: "ibp_t", tokenUrl: `${port.url}/?_token=ibp_t` }, 201);
+      }
+      return json({ ...port, access: "public" }, 201);
     }
     if (method === "POST" && path === `/v1/machines/${ID}/desktop/stream`) {
       return json({ url: "https://dashboard.instabox.sh/desktop/m#token=t", expiresAt: "2026-12-07T01:00:00Z" });
@@ -163,6 +186,10 @@ function fakeInstabox() {
     /** Run `hook` after instabox makes the next sandbox and before its answer reaches the component. */
     beforeNextCreateAnswer(hook: () => Promise<unknown>) {
       beforeCreateAnswer = hook;
+    },
+    /** The next read of the sandbox fails with 503. */
+    failNextMachineRead() {
+      failMachineRead = true;
     },
   };
 }
@@ -372,7 +399,43 @@ describe("instabox component", () => {
     await expect(t.action(api.files.readFile, { ...owner, path: "missing.txt" })).rejects.toThrow(/404 not_found/);
     await expect(t.action(api.access.unpublishPort, { ...owner, port: 9 })).rejects.toThrow(/404 not_found/);
     expect(fake.calls.at(-1)?.method).toBe("DELETE");
+    fake.box.exists = false;
+    await expect(t.action(api.exec.exec, { ...owner, command: "true" })).rejects.toThrow(/404 not_found/);
+    expect(fake.calls.at(-1)?.path).toBe(`/v1/machines/${ID}/exec`);
     expect(await t.query(api.sandboxes.get, owner)).not.toHaveProperty("lastError");
+  });
+
+  test("a failed read after a create leaves the settle loop to follow it", async () => {
+    const fake = fakeInstabox();
+    const t = convexTest(schema, modules);
+    fake.failNextMachineRead();
+    await expect(t.action(api.lifecycle.create, owner)).rejects.toThrow(/503 unavailable/);
+    expect(await t.query(api.sandboxes.get, owner)).toMatchObject({ sandboxId: ID, state: "creating" });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    const record = await t.query(api.sandboxes.get, owner);
+    expect(record).toMatchObject({ state: "ready", sandbox: { ready: true } });
+    expect(record).not.toHaveProperty("lastError");
+  });
+
+  test("a failed read after pause leaves the settle loop to follow it", async () => {
+    const fake = fakeInstabox();
+    const t = convexTest(schema, modules);
+    await t.action(api.lifecycle.create, owner);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    fake.failNextMachineRead();
+    await expect(t.action(api.lifecycle.pause, owner)).rejects.toThrow(/503 unavailable/);
+    expect(await t.query(api.sandboxes.get, owner)).toMatchObject({ state: "ready" });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(await t.query(api.sandboxes.get, owner)).toMatchObject({ state: "paused" });
+  });
+
+  test("resume marks a sandbox deleted elsewhere as deleted", async () => {
+    const fake = fakeInstabox();
+    const t = convexTest(schema, modules);
+    await t.action(api.lifecycle.create, owner);
+    fake.box.exists = false;
+    await expect(t.action(api.lifecycle.resume, owner)).rejects.toThrow(/was deleted; create makes a new one/);
+    expect(await t.query(api.sandboxes.get, owner)).toMatchObject({ state: "deleted" });
   });
 
   test("exec returns non-zero exits as results and needs a linked sandbox", async () => {
@@ -428,6 +491,10 @@ describe("instabox component", () => {
     expect(await t.action(api.files.readFile, { ...owner, path: "notes.txt" })).toBe("ship it\n");
     await expect(t.action(api.files.readFile, { ...owner, path: "logo.png" })).rejects.toThrow(/not UTF-8/);
     expect(await t.action(api.files.readFile, { ...owner, path: "/data/home/logo.png", encoding: "base64" })).toBe("//4A");
+    // No Content-Length: the read stops once it passes 4 MiB.
+    await expect(t.action(api.files.readFile, { ...owner, path: "big.bin", encoding: "base64" })).rejects.toThrow(
+      /over 4194304 bytes/,
+    );
 
     expect(await t.action(api.files.writeFile, { ...owner, path: "./app/a.txt", content: "AQID", encoding: "base64" })).toEqual({
       path: "/data/home/app/a.txt",
@@ -453,6 +520,14 @@ describe("instabox component", () => {
       url: "https://8000-box.instabox.dev",
       access: "public",
     });
+    expect(await t.action(api.access.publishPort, { ...owner, port: 8000, access: "private", rotateToken: true })).toEqual({
+      port: 8000,
+      url: "https://8000-box.instabox.dev",
+      access: "private",
+      tokenUrl: "https://8000-box.instabox.dev/?_token=ibp_t",
+    });
+    expect(calls.at(-1)?.body).toEqual({ port: 8000, access: "private", rotateToken: true });
+    await expect(t.action(api.access.unpublishPort, { ...owner, port: 8000.5 })).rejects.toThrow(/Not a port/);
     expect(await t.action(api.access.desktopLink, { ...owner })).toMatchObject({ url: expect.stringContaining("#token=") });
     expect(calls.at(-1)?.body).toEqual({ viewOnly: true });
   });

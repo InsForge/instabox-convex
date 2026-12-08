@@ -172,7 +172,8 @@ export const jobStatus = action({
     return {
       status: read.status as "running" | "exited" | "lost",
       exitCode: read.exitCode,
-      output: new TextDecoder().decode(bytes),
+      // ignoreBOM: a chunk that starts with U+FEFF keeps it; nextOffset counts its bytes.
+      output: new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes),
       nextOffset: offset + bytes.length,
     };
   },

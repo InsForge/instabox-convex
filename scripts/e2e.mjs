@@ -1,16 +1,29 @@
 // End-to-end: the example app, on a real Convex deployment, driving real instabox sandboxes.
-//   npx convex env set INSTABOX_API_KEY ibx_...   (once)
-//   npx convex dev --once && npm run e2e
+//   npx convex env set INSTABOX_API_KEY ibk_...   (once)
+//   npx convex dev   (keep it running), then in another terminal: npm run e2e
+// The example's functions are internal, so this calls them with the deployment's admin key: CONVEX_ADMIN_KEY,
+// or the local deployment's own (.convex/local/default/config.json).
 // Every sandbox it makes is deleted at the end, also when a step fails.
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { ConvexHttpClient } from "convex/browser";
 import { anyApi } from "convex/server";
 
-const url = process.env.CONVEX_URL ?? readFileSync(".env.local", "utf8").match(/^CONVEX_URL=(.*)$/m)?.[1];
+const readOrNull = (path) => {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+};
+const url = process.env.CONVEX_URL ?? readOrNull(".env.local")?.match(/^CONVEX_URL=(.*)$/m)?.[1];
 if (!url) throw new Error("CONVEX_URL is not set (run `npx convex dev --once` first)");
+const localConfig = readOrNull(".convex/local/default/config.json");
+const adminKey = process.env.CONVEX_ADMIN_KEY ?? (localConfig ? JSON.parse(localConfig).adminKey : undefined);
+if (!adminKey) throw new Error("No admin key: set CONVEX_ADMIN_KEY, or use a local deployment");
 
 const client = new ConvexHttpClient(url);
+client.setAdminAuth(adminKey);
 const w = anyApi.workspace;
 const ownerId = `e2e-${Date.now()}`;
 const a = { ownerId, key: "a" };
@@ -32,7 +45,8 @@ async function waitFor(ref, states, timeoutMs = 300_000) {
 }
 
 /** Follow a background job until it ends, the way an app would. */
-async function follow(ref, jobId) {
+async function follow(ref, jobId, timeoutMs = 120_000) {
+  const deadline = Date.now() + timeoutMs;
   let offset = 0;
   let output = "";
   for (;;) {
@@ -40,9 +54,11 @@ async function follow(ref, jobId) {
     output += r.output;
     offset = r.nextOffset;
     if (r.status !== "running") return { ...r, output };
+    if (Date.now() > deadline) throw new Error(`job ${jobId} still running after ${timeoutMs / 1000} s: ${output}`);
   }
 }
 
+let failed = null;
 try {
   const created = await client.action(w.start, a);
   log("create", `${created.sandboxId} ${created.state}`);
@@ -73,13 +89,21 @@ try {
   log("background job followed to its end", `job ${ticks.jobId}`);
 
   const preview = await client.action(w.preview, a);
+  // The link's _token sets a cookie and redirects (for browsers); fetch has no cookie jar, so send it as a header.
+  const link = new URL(preview.url);
+  const token = link.searchParams.get("_token");
+  assert.ok(token, `a private port's link carries its token: ${preview.url}`);
+  link.search = "";
+  const get = (headers) => fetch(link, { headers, redirect: "manual" }).then((r) => r.status, () => 0);
   let status = 0;
   for (let i = 0; i < 30 && status !== 200; i++) {
-    status = await fetch(preview.url).then((r) => r.status, () => 0);
+    status = await get({ Authorization: `Bearer ${token}` });
     if (status !== 200) await sleep(1_000);
   }
-  assert.equal(status, 200, `preview ${preview.url}`);
-  log("public port serves 200", preview.url);
+  assert.equal(status, 200, `preview ${link}`);
+  const without = await get({});
+  assert.equal(without, 401, "a private port refuses a request without its token");
+  log("private port: 200 with its token, 401 without", link.origin);
 
   const desktop = await client.action(w.desktop, a);
   assert.match(desktop.url, /#token=/);
@@ -104,12 +128,22 @@ try {
   await client.action(w.shutdown, b);
   await waitFor(b, ["stopped"]);
   log("fork stopped");
+} catch (error) {
+  failed = error;
 } finally {
+  // Clean up also after a failed step, without hiding that step's error.
+  const left = [];
   for (const ref of [a, b]) {
-    await client.action(w.destroy, ref).catch((e) => console.error(`destroy ${ref.key}:`, e.message));
+    try {
+      await client.action(w.destroy, ref);
+      if ((await client.query(w.status, ref)) !== null) left.push(ref.key);
+    } catch (error) {
+      left.push(`${ref.key} (${error.message})`);
+    }
   }
-  assert.equal(await client.query(w.status, a), null);
-  assert.equal(await client.query(w.status, b), null);
-  log("deleted both");
+  if (left.length) console.error(`NOT DELETED: ${left.join(", ")}`);
+  else log("deleted both");
+  if (!failed && left.length) failed = new Error(`cleanup left sandboxes: ${left.join(", ")}`);
 }
+if (failed) throw failed;
 console.log("E2E PASSED");

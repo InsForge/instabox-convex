@@ -211,6 +211,24 @@ export const fail = internalMutation({
   },
 });
 
+/**
+ * A read after an accepted change failed: start the settle loop (unless one runs) so the record follows the
+ * change. `force` makes the loop read even though the cached state is the old one.
+ */
+export const follow = internalMutation({
+  args: { id: v.id("sandboxes") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const record = await ctx.db.get(args.id);
+    if (!record) return null;
+    const now = Date.now();
+    if (record.settleAt !== undefined && now - record.settleAt < SETTLE_STALE_MS) return null;
+    await ctx.scheduler.runAfter(1_000, internal.lifecycle.settle, { id: args.id, attempt: 0, force: true });
+    await ctx.db.patch(args.id, { settleAt: now });
+    return null;
+  },
+});
+
 export const remove = internalMutation({
   args: { id: v.id("sandboxes") },
   returns: v.null(),

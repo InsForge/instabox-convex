@@ -47,8 +47,9 @@ export const unpublishPort = action({
   args: { ...identity, port: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
+    if (!Number.isInteger(args.port) || args.port < 1 || args.port > 65535) throw new Error(`Not a port: ${args.port}`);
     const { sandboxId } = await requireLinked(ctx, args.ownerId, args.key);
-    await send("DELETE", machinePath(sandboxId, `/ports/${Math.floor(args.port)}`), {
+    await send("DELETE", machinePath(sandboxId, `/ports/${args.port}`), {
       headers: { "Idempotency-Key": crypto.randomUUID() },
     });
     return null;
