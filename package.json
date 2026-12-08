@@ -20,7 +20,10 @@
     "sandbox",
     "virtual-machine",
     "firecracker",
-    "agents"
+    "agents",
+    "ai-sdk",
+    "convex-agent",
+    "tools"
   ],
   "publishConfig": {
     "access": "public"
@@ -36,6 +39,14 @@
     ".": {
       "types": "./dist/client/index.d.ts",
       "default": "./dist/client/index.js"
+    },
+    "./agent": {
+      "types": "./dist/client/agent.d.ts",
+      "default": "./dist/client/agent.js"
+    },
+    "./ai": {
+      "types": "./dist/client/ai.d.ts",
+      "default": "./dist/client/ai.js"
     },
     "./test": "./src/test.ts",
     "./_generated/component.js": {
@@ -65,11 +76,23 @@
     "version": "node scripts/sync-version.mjs && git add src/component/instabox.ts"
   },
   "peerDependencies": {
-    "convex": "^1.45.0"
+    "convex": "^1.45.0",
+    "@convex-dev/agent": "^0.7.11",
+    "ai": "^7.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@convex-dev/agent": {
+      "optional": true
+    },
+    "ai": {
+      "optional": true
+    }
   },
   "devDependencies": {
+    "@convex-dev/agent": "^0.7.11",
     "@edge-runtime/vm": "^5.0.0",
     "@types/node": "^24.3.0",
+    "ai": "^7.1.1",
     "convex": "^1.51.1",
     "convex-test": "^0.0.76",
     "typescript": "^5.9.2",

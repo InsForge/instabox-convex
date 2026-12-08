@@ -13,6 +13,8 @@ idle and resumes where it left off.
   the browser.
 - **What an agent product needs:** exec, background jobs with no time limit, files, public HTTPS ports, a live
   desktop link you can put in an iframe, pause, resume, stop and fork.
+- **AI agent tools.** Give a model its own sandbox in one line, for
+  [Convex Agent](https://www.convex.dev/components/agent) or the [Vercel AI SDK](https://ai-sdk.dev).
 
 ## Install
 
@@ -117,6 +119,65 @@ Every failed call throws. A failed lifecycle call (`create`, `fork`, `refresh`, 
 `destroy`), or a failure while the component follows a change, also writes its message to the record's
 `lastError`, so a reactive UI shows it. A failed `exec`, file, job, port or desktop call only throws: a missing file
 or a wrong port says nothing about the sandbox, so it does not touch `lastError`.
+
+## AI agent tools
+
+Two optional entry points turn a sandbox into tools a model can call. The model runs commands, starts dev
+servers, reads and writes files, and gets a preview link, in a sandbox of its own.
+
+| Tool | What the model can do |
+|---|---|
+| `runCommand` | Run a command and wait for it (120 s by default, at most 600 s). |
+| `startJob`, `readJob` | Start a command with no time limit (a dev server, a long build) and read its output. |
+| `readFile`, `writeFile`, `listFiles` | Read, write and list files. |
+| `publishPort` | Get an HTTPS link to a port, to show the user a preview. Private by default: the link carries a token. |
+
+Each tool call makes the sandbox ready first: it creates the sandbox if there is none (or it was deleted), resumes
+it if it is paused or stopped, and waits while it starts (120 s by default). Long output and files are cut to
+20,000 characters, with a note, so they do not fill the model's context.
+
+**Convex Agent** (`npm install @convex-dev/agent`). One sandbox per thread: the key is the thread ID, and the
+owner is the thread's user.
+
+```ts
+// convex/coder.ts
+import { anthropic } from "@ai-sdk/anthropic";
+import { Agent } from "@convex-dev/agent";
+import { createAgentTools } from "@instabox-sh/convex/agent";
+import { components } from "./_generated/api";
+import { instabox } from "./instabox";
+
+export const coder = new Agent(components.agent, {
+  name: "coder",
+  languageModel: anthropic("claude-sonnet-5-5"),
+  instructions: "You build and run code in your own Linux sandbox.",
+  tools: createAgentTools(instabox, {
+    ownerId: (ctx) => ctx.userId, // the thread's user: create threads with a userId from ctx.auth
+    tools: { runCommand: { needsApproval: true } }, // optional: pick tools, or ask a person first
+  }),
+  maxSteps: 20,
+});
+
+// In an action: const { threadId } = await coder.createThread(ctx, { userId: user.tokenIdentifier });
+// then: await coder.generateText(ctx, { threadId, userId: user.tokenIdentifier }, { prompt });
+```
+
+**Vercel AI SDK** (`npm install ai`), in any Convex action:
+
+```ts
+import { generateText, stepCountIs } from "ai";
+import { createAiSdkTools } from "@instabox-sh/convex/ai";
+
+const tools = createAiSdkTools(instabox, ctx, { ownerId: user.tokenIdentifier, key: "agent" });
+const { text } = await generateText({ model, tools, prompt, stopWhen: stepCountIs(20) });
+```
+
+Both take the same settings: `tools` (which tools; default all), `create` (`create`'s options for a new
+sandbox), `commandTimeoutSeconds`, `maxOutputChars`, `portAccess` (`private` or `public`) and
+`readyTimeoutSeconds`.
+
+The model runs any command it likes in its sandbox. Give the sandbox no secrets it should not have (the
+default: no Vault items), and set `needsApproval` on tools that need a person's OK.
 
 ## Multi-tenant safety
 
