@@ -31,6 +31,7 @@ type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
   readonly INSTABOX_API_KEY: string;
+  readonly INSTABOX_WEBHOOK_SECRET: string | undefined;
 };
 
 /**
