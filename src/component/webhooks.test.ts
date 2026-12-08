@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { fakeInstabox, ID, owner } from "../testing/fakeInstabox.js";
-import { api } from "./_generated/api.js";
+import { api, internal } from "./_generated/api.js";
 import schema from "./schema.js";
 import { checkWebhook, signWebhook } from "./webhooks.js";
 
@@ -122,6 +122,33 @@ describe("the webhook route", () => {
     await deliver(t, event("sandbox.suspended", "suspended"));
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await t.query(api.sandboxes.get, owner)).toMatchObject({ state: "paused" });
+  });
+
+  describe("a record reset while the read waits for instabox (create found the sandbox gone)", () => {
+    async function resetDuringRead() {
+      const ready = await readySandbox();
+      const { t } = ready;
+      const record = (await t.run(async (ctx) => await ctx.db.query("sandboxes").first()))!;
+      ready.beforeNextMachineAnswer(() =>
+        t.mutation(internal.sandboxes.reset, { id: record._id, from: record.token, token: "next-create" }),
+      );
+      return { ...ready, id: record._id };
+    }
+
+    test("a late 404 does not mark the new create deleted", async () => {
+      const { t, box, id } = await resetDuringRead();
+      box.exists = false;
+      await t.action(internal.lifecycle.observe, { id });
+      expect(await t.run(async (ctx) => await ctx.db.get(id))).toMatchObject({ state: "creating", token: "next-create" });
+    });
+
+    test("a late answer does not link the old sandbox to the record again", async () => {
+      const { t, id } = await resetDuringRead();
+      await t.action(internal.lifecycle.observe, { id });
+      const record = await t.run(async (ctx) => await ctx.db.get(id));
+      expect(record).toMatchObject({ state: "creating", token: "next-create" });
+      expect(record?.sandboxId).toBeUndefined();
+    });
   });
 
   test("other sandboxes, snapshot events and test sends are answered and ignored", async () => {

@@ -353,8 +353,10 @@ export const observe = internalAction({
       await ctx.runMutation(internal.sandboxes.follow, { id: record._id });
       return null;
     }
-    if (machine) await ctx.runMutation(internal.sandboxes.sync, { id: record._id, sandbox: summarize(machine) });
-    else await ctx.runMutation(internal.sandboxes.gone, { id: record._id });
+    // Only the record as it was read may change: it can be reset and relinked while the read waits.
+    const expect = { sandboxId: record.sandboxId, token: record.token };
+    if (machine) await ctx.runMutation(internal.sandboxes.sync, { id: record._id, sandbox: summarize(machine), expect });
+    else await ctx.runMutation(internal.sandboxes.gone, { id: record._id, expect });
     return null;
   },
 });
@@ -367,17 +369,19 @@ export const settle = internalAction({
     const record: SandboxRecord | null = await ctx.runQuery(internal.sandboxes.byId, { id: args.id });
     if (!record?.sandboxId) return null;
     if (!args.force && (!record.sandbox || !isSettling(record.sandbox))) return null;
+    const expect = { sandboxId: record.sandboxId, token: record.token };
     try {
       if (record.sandbox?.operationId) await waitForOperation(record.sandbox.operationId);
       const machine = await getMachineOrNull(record.sandboxId);
       if (!machine) {
-        await ctx.runMutation(internal.sandboxes.gone, { id: record._id });
+        await ctx.runMutation(internal.sandboxes.gone, { id: record._id, expect });
         return null;
       }
       await ctx.runMutation(internal.sandboxes.sync, {
         id: record._id,
         sandbox: summarize(machine),
         attempt: args.attempt + 1,
+        expect,
       });
     } catch (error) {
       await ctx.runMutation(internal.sandboxes.fail, { id: record._id, error: errorMessage(error) });
