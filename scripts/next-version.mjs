@@ -68,7 +68,7 @@ export function nextVersion(base, published, head = "") {
 /** {version: gitHead} of every version of `name` on the registry; {} for a package not there yet. */
 export async function publishedVersions(name, { fetch = globalThis.fetch, registry } = {}) {
   registry ??= execFileSync("npm", ["config", "get", "registry"], { encoding: "utf8" }).trim();
-  const url = `${registry.replace(/\/$/, "")}/${name.replace("/", "%2f")}`;
+  const url = `${registry.replace(/\/$/, "")}/${name.replaceAll("/", "%2f")}`;
   const res = await fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
   if (res.status === 404) return {};
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
