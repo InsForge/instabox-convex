@@ -10,6 +10,8 @@ type Ref = { ownerId: string; key: string };
 const fake = vi.hoisted(() => ({
   destroyed: [] as string[],
   created: [] as string[],
+  /** What instabox.get returns, by "<ownerId>/<key>". */
+  records: {} as Record<string, { ownerId: string; key: string; state: string }>,
   onDestroy: null as null | ((ref: Ref) => Promise<unknown>),
   failDestroy: false,
 }));
@@ -26,8 +28,10 @@ vi.mock("./instabox", () => ({
     },
     create: async (_ctx: unknown, ref: Ref) => {
       fake.created.push(`${ref.ownerId}/${ref.key}`);
+      fake.records[`${ref.ownerId}/${ref.key}`] = { ...ref, state: "creating" };
       return { ...ref, state: "creating" };
     },
+    get: async (_ctx: unknown, ref: Ref) => fake.records[`${ref.ownerId}/${ref.key}`] ?? null,
   },
 }));
 
@@ -35,7 +39,7 @@ const modules = import.meta.glob("./**/*.ts");
 const MINUTE = 60_000;
 
 function setup() {
-  Object.assign(fake, { destroyed: [], created: [], onDestroy: null, failDestroy: false });
+  Object.assign(fake, { destroyed: [], created: [], records: {}, onDestroy: null, failDestroy: false });
   const t = convexTest(schema, modules);
   const slot = (ownerId: string, key: string, expiresAt: number) =>
     t.run(async (ctx) => await ctx.db.insert("slots", { ownerId, key, expiresAt }));
@@ -95,5 +99,30 @@ describe("slots", () => {
     await t.action(internal.slots.sweep, {});
     expect(await slots()).toEqual([]);
     expect(fake.destroyed).toEqual(["u1/main"]);
+  });
+  test("the page sees a deleted sandbox until its slot is released, and starts the next one after", async () => {
+    const { t, slot, slots, visitor } = setup();
+    await slot("u1", "main", Date.now() - MINUTE);
+    fake.records["u1/main"] = { ownerId: "u1", key: "main", state: "paused" };
+    // The sweep deletes the sandbox, then the slot. In between, the record is deleted and the slot still held.
+    const between: { mine: string | null; start: string }[] = [];
+    fake.onDestroy = async () => {
+      fake.records["u1/main"].state = "deleted";
+      const mine = await visitor("u1").query(api.box.mine, {});
+      const start = await visitor("u1")
+        .action(api.box.start, {})
+        .then(() => "started", (error: Error) => error.message);
+      between.push({ mine: mine?.state ?? null, start });
+    };
+    await t.action(internal.slots.sweep, {});
+
+    // Not null, so the page does not start yet: a start would fail while the slot is released.
+    expect(between).toEqual([{ mine: "deleting", start: expect.stringMatching(/still being deleted/) }]);
+    expect(await slots()).toEqual([]);
+    // The slot is gone: the page sees no sandbox, and its start makes a new one.
+    expect(await visitor("u1").query(api.box.mine, {})).toBeNull();
+    await visitor("u1").action(api.box.start, {});
+    expect(fake.created).toEqual(["u1/main"]);
+    expect((await slots()).map((row) => row.ownerId)).toEqual(["u1"]);
   });
 });

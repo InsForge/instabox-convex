@@ -38,18 +38,23 @@ async function asVisitor<T>(ctx: ActionCtx, body: (ownerId: string) => Promise<T
 
 const keepEnd = (text: string) => (text.length > MAX_OUTPUT_CHARS ? text.slice(text.length - MAX_OUTPUT_CHARS) : text);
 
-/** The visitor's sandbox, live: the component's record, with when the demo deletes it. */
+/**
+ * The visitor's sandbox, live: the component's record, with when the demo deletes it. While the sandbox is deleted
+ * but its slot is not yet released, it shows as "deleting": the page starts a new sandbox when this returns null,
+ * and start() would fail until the slot is gone. Reading the slot makes this query run again when it goes.
+ */
 export const mine = query({
   args: {},
   handler: async (ctx) => {
     const ownerId = await getAuthUserId(ctx);
     if (!ownerId) return null;
-    const record = await instabox.get(ctx, { ownerId, key: "main" });
-    if (!record || record.state === "deleted") return null;
     const slot = await ctx.db
       .query("slots")
       .withIndex("by_owner_key", (q) => q.eq("ownerId", ownerId).eq("key", "main"))
-      .first();
+      .unique();
+    const record = await instabox.get(ctx, { ownerId, key: "main" });
+    if (!record) return null;
+    if (record.state === "deleted") return slot ? { ...record, state: "deleting" as const, expiresAt: slot.expiresAt } : null;
     return { ...record, expiresAt: slot?.expiresAt ?? null };
   },
 });

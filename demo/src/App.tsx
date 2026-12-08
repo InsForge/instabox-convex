@@ -11,6 +11,8 @@ type Result = FunctionReturnType<typeof api.box.run>;
 
 const DEFAULT_PROMPT = "Inspect /data/home, tell me what files are available, and open AGENTS.md on the desktop.";
 const INSTALL = "npm install @instabox-sh/convex";
+const MAX_START_RETRIES = 5;
+const START_RETRY_MS = 3_000;
 
 // The component method behind each agent tool, and the argument shown with it.
 const METHODS: Record<string, { method: string; field: string }> = {
@@ -47,6 +49,11 @@ function clock(ms: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/** Past its 10 minutes, or deleted: the demo is replacing it, and the page starts the next one. */
+function ending(sandbox: Sandbox, now: number) {
+  return sandbox.state === "deleting" || (sandbox.expiresAt !== null && sandbox.expiresAt <= now);
+}
+
 function toolCall(tool: string, detail: string): Call {
   const spec = METHODS[tool];
   if (!spec) return { method: tool };
@@ -76,8 +83,10 @@ export function App() {
   const [tab, setTab] = useState<"agent" | "terminal">("agent");
   const [lastCall, setLastCall] = useState<Call>({ method: "create" });
 
-  // The sandbox starts on its own: one per visitor, deleted after 10 minutes.
+  // The sandbox starts on its own: one per visitor, deleted after 10 minutes. A start can fail for a moment (the
+  // last slot is still being released), so it tries again on its own a few times before it shows the error.
   const starting = useRef(false);
+  const retries = useRef(0);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (sandbox !== null || starting.current) return;
@@ -85,7 +94,15 @@ export function App() {
     setStartError(null);
     setLastCall({ method: "create" });
     start({})
-      .catch((error) => setStartError(message(error)))
+      .then(() => (retries.current = 0))
+      .catch((error) => {
+        if (retries.current < MAX_START_RETRIES) {
+          retries.current += 1;
+          setTimeout(() => setAttempt((n) => n + 1), START_RETRY_MS);
+        } else {
+          setStartError(message(error));
+        }
+      })
       .finally(() => (starting.current = false));
   }, [sandbox, start, attempt]);
 
@@ -187,7 +204,10 @@ export function App() {
               <Desktop
                 sandbox={sandbox}
                 error={startError}
-                onRetry={() => setAttempt((n) => n + 1)}
+                onRetry={() => {
+                  retries.current = 0;
+                  setAttempt((n) => n + 1);
+                }}
                 pending={pending}
                 onResume={() => transition("resume")}
                 onLink={() => setLastCall({ method: "desktopLink", args: "viewOnly: false" })}
@@ -239,14 +259,15 @@ function Meta(props: {
   const { sandbox, pending } = props;
   if (!sandbox) return <div className="meta">{sandbox === null ? "Starting your sandbox…" : ""}</div>;
   const state = sandbox.state;
+  const replacing = ending(sandbox, now);
   const pausing = pending === "pause" || state === "pausing" || state === "stopping";
   const resuming = pending === "resume";
-  const shown = pausing ? "pausing" : resuming ? "resuming" : state;
+  const shown = replacing ? "ending" : pausing ? "pausing" : resuming ? "resuming" : state;
   let button: ReactNode = null;
-  if (pausing || resuming) {
+  if (replacing || pausing || resuming) {
     button = (
       <button className="ghost" disabled aria-busy="true">
-        <Spinner /> {pausing ? "Pausing…" : "Resuming…"}
+        <Spinner /> {replacing ? "Replacing…" : pausing ? "Pausing…" : "Resuming…"}
       </button>
     );
   } else if (state === "ready") {
@@ -271,7 +292,9 @@ function Meta(props: {
       )}
       {sandbox.sandbox?.name && <span>{sandbox.sandbox.name}</span>}
       <span className={`state state-${shown}`}>● {shown}</span>
-      {sandbox.expiresAt !== null && <span title="The demo deletes the sandbox then">{clock(sandbox.expiresAt - now)}</span>}
+      {sandbox.expiresAt !== null && !replacing && (
+        <span title="The demo deletes the sandbox then">{clock(sandbox.expiresAt - now)}</span>
+      )}
       {button}
     </div>
   );
@@ -460,6 +483,7 @@ function Desktop(props: {
   const [linkError, setLinkError] = useState<string | null>(null);
   const [linkAttempt, setLinkAttempt] = useState(0);
   const asking = useRef(false);
+  const now = useNow();
   const { sandbox } = props;
   const id = sandbox?.sandboxId;
   const ready = sandbox?.state === "ready";
@@ -489,6 +513,12 @@ function Desktop(props: {
           Try again
         </button>
       </>
+    );
+  } else if (sandbox && ending(sandbox, now)) {
+    overlay = (
+      <p>
+        <Spinner /> Your 10 minutes are up. Starting a new sandbox…
+      </p>
     );
   } else if (!sandbox || state === "creating") {
     overlay = (

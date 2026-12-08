@@ -193,6 +193,8 @@ main.wrap {
 .state-ready {
   color: var(--green);
 }
+.state-ending,
+.state-deleting,
 .state-creating,
 .state-starting,
 .state-resuming,
