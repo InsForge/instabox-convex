@@ -1,0 +1,229 @@
+# Publishes @instabox-sh/convex to npm from main, with no human step, the way the instabox CLI is published
+# (InsForge/instabox, .github/workflows/npm-release.yml): every push to main that changes what the package
+# ships since the last npm-v* tag publishes the next version. The version comes from scripts/next-version.mjs:
+# package.json names a line (0.2.0), and merges ship 0.2.0, 0.2.1, 0.2.2 … on it. Edit package.json to start a
+# new line.
+#
+# Four jobs, so each credential is in one job that runs only what it needs:
+# - `plan` decides whether anything shipped changed, with no credential.
+# - `build` tests, builds and packs, with no credential, and hands `publish` one tarball and its sha256.
+# - `publish` runs nothing of the repository: it checks the sha256 and runs `npm publish` on the tarball. Only it
+#   gets id-token: write (npm trusted publishing, no NPM_TOKEN) and the `npm` environment (main only).
+# - `tag` makes the npm-v<version> tag, and only it may write to the repository.
+#
+# One-time setup (docs/release.md): the `npm` environment, limited to main, and this repository and workflow as
+# the package's trusted publisher on npmjs.com.
+name: npm release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # re-run a publish that failed, or publish with nothing changed (force)
+    inputs:
+      force:
+        description: publish even when nothing the package ships has changed since the last npm-v tag
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One release at a time: a published version is immutable, so overlapping runs could publish different contents
+# under one version. Queued runs wait. A skipped push is covered by the next run, which diffs against the last
+# published tag, not the previous commit.
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.c.outputs.changed }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0 # the npm-v* tags, and the diff since the last one
+          persist-credentials: false
+      # What the package is built from. Tests, the test fake and docs are not: a README-only change ships with
+      # the next code change (or run this workflow with force).
+      - name: changed since the last publish?
+        id: c
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          last="$(git describe --tags --match 'npm-v*' --abbrev=0 2>/dev/null || true)"
+          if [ -z "$last" ]; then
+            echo "::notice::no npm-v* tag yet: publishing"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif [ "$FORCE" = true ]; then
+            echo "::notice::force: publishing with no change since $last"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          elif git diff --quiet "$last" HEAD -- src package.json tsconfig.json tsconfig.build.json \
+              scripts/next-version.mjs scripts/sync-version.mjs .github/workflows/release.yml \
+              ':(exclude)src/**/*.test.ts' ':(exclude)src/testing'; then
+            echo "::notice::nothing the package ships has changed since $last; nothing to publish"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::changed since $last: publishing"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: plan
+    if: ${{ github.ref == 'refs/heads/main' && needs.plan.outputs.changed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      exists: ${{ steps.v.outputs.exists }}
+      fromCommit: ${{ steps.v.outputs.fromCommit }}
+      tarball: ${{ steps.pack.outputs.tarball }}
+      artifact: npm-package-${{ github.run_attempt }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+      # The npm that packs is the npm that publishes (pinned in both jobs).
+      - run: npm install -g npm@11.21.1
+
+      - name: version to publish
+        id: v
+        # pipefail: the script's own failure (a line below the published one) fails the step.
+        run: |
+          set -o pipefail
+          node scripts/next-version.mjs | tee -a "$GITHUB_OUTPUT"
+
+      # npm version sets the version in package.json and the lock without a git tag, and its `version` script
+      # sets USER_AGENT (src/component/instabox.ts) to it. gitHead is the commit: `npm publish <tarball>` does
+      # not read it from git, and next-version.mjs finds a version published from this commit by it (the rerun
+      # path). No install scripts: dependencies run no code, and `prepare` would build a second time.
+      - name: test, build and pack
+        id: pack
+        if: steps.v.outputs.exists != 'true'
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          npm pkg set "gitHead=$GITHUB_SHA"
+          npm run build
+          node scripts/sync-version.mjs --check
+          npm run typecheck
+          npm test
+          mkdir -p "$RUNNER_TEMP/pkg"
+          npm pack --json --ignore-scripts --pack-destination "$RUNNER_TEMP/pkg" >"$RUNNER_TEMP/pack.json"
+          tarball="$(jq -r '.[0].filename' "$RUNNER_TEMP/pack.json")"
+          test "$tarball" = "instabox-sh-convex-$VERSION.tgz"
+          [ "$(find "$RUNNER_TEMP/pkg" -type f | wc -l)" -eq 1 ]
+          # A package without its build, or with another version in USER_AGENT, would publish green.
+          for path in dist/component/convex.config.js dist/client/index.js dist/client/agent.js dist/client/ai.js; do
+            jq -e --arg p "$path" '.[0].files | map(.path) | index($p)' "$RUNNER_TEMP/pack.json" >/dev/null \
+              || { echo "::error::$path is not in the package"; exit 1; }
+          done
+          tar -xzOf "$RUNNER_TEMP/pkg/$tarball" package/dist/component/instabox.js | grep -q "instabox-convex/$VERSION\"" \
+            || { echo "::error::USER_AGENT in the package is not instabox-convex/$VERSION"; exit 1; }
+          echo "tarball=$tarball" >>"$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "$RUNNER_TEMP/pkg/$tarball" | cut -d' ' -f1)" >>"$GITHUB_OUTPUT"
+      - if: steps.pack.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          # The attempt in the name: artifacts are immutable within a run, and "Re-run all jobs" keeps the run.
+          name: npm-package-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pkg/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Holds the publish credential and runs only npm on data: the tarball `build` packed, its sha256 checked first.
+  publish:
+    needs: build
+    # main only. workflow_dispatch can name any branch, and npm's trusted publisher does not check the ref; the
+    # `npm` environment's deployment branches are limited to main, and this check makes an off-main run skip.
+    if: ${{ github.ref == 'refs/heads/main' && needs.build.result == 'success' && (needs.build.outputs.exists != 'true' || needs.build.outputs.fromCommit == 'true') }}
+    runs-on: ubuntu-latest # npm trusted publishing (OIDC) accepts GitHub-hosted runners only
+    timeout-minutes: 10
+    environment: npm
+    outputs:
+      version: ${{ needs.build.outputs.version }}
+      published: ${{ steps.p.outputs.published || steps.a.outputs.published }}
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) and provenance, no NPM_TOKEN
+    steps:
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm >= 11.5.1. Pinned: this job holds the publish credential.
+      - run: npm install -g npm@11.21.1
+
+      - if: needs.build.outputs.exists != 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/pkg
+
+      # The repository is public, so the package gets provenance: npm shows which workflow run built it.
+      # --ignore-scripts: the tarball is data here, none of its lifecycle scripts run in this job.
+      - name: publish
+        id: p
+        if: needs.build.outputs.exists != 'true'
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+          WANT: ${{ needs.build.outputs.sha256 }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$TARBALL" =~ ^instabox-sh-convex-[0-9A-Za-z.+-]+\.tgz$ ]] || { echo "::error::unexpected tarball name '$TARBALL'"; exit 1; }
+          [[ "$WANT" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::build handed over no sha256"; exit 1; }
+          [ "$(find "$RUNNER_TEMP/pkg" -type f | wc -l)" -eq 1 ] || { echo "::error::the artifact holds more than the tarball"; exit 1; }
+          have="$(sha256sum "$RUNNER_TEMP/pkg/$TARBALL" | cut -d' ' -f1)"
+          [ "$have" = "$WANT" ] || { echo "::error::$TARBALL sha256 $have is not build's $WANT"; exit 1; }
+          npm publish "$RUNNER_TEMP/pkg/$TARBALL" --access public --provenance --tag "$TAG" --ignore-scripts
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+      # A rerun after the publish succeeded but the tag job failed: the registry already has a version built from
+      # this commit (npm records gitHead), so nothing is published again and only the tag is made.
+      - name: already published
+        id: a
+        if: needs.build.outputs.exists == 'true'
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          echo "::notice::@instabox-sh/convex@$VERSION was already published from this commit; making the tag"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  # Its own job, so that neither the job that builds nor the one that publishes can write to the repository.
+  tag:
+    needs: publish
+    if: ${{ needs.publish.result == 'success' && needs.publish.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # the npm-v<version> tag, nothing else
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      # A lightweight tag, so a published version points at the commit it was built from, and the next run knows
+      # what changed since. Already there (a rerun): nothing to do.
+      - name: tag the release
+        env:
+          TAG: npm-v${{ needs.publish.outputs.version }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::notice::$TAG exists; nothing to do"
+            exit 0
+          fi
+          git tag "$TAG"
+          git push origin "$TAG"
