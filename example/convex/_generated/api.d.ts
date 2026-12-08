@@ -47,5 +47,5 @@ export declare const internal: FilterApi<
 >;
 
 export declare const components: {
-  instabox: import("@instabox/convex/_generated/component.js").ComponentApi<"instabox">;
+  instabox: import("@instabox-sh/convex/_generated/component.js").ComponentApi<"instabox">;
 };

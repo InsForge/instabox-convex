@@ -1,5 +1,5 @@
 {
-  "name": "@instabox/convex",
+  "name": "@instabox-sh/convex",
   "version": "0.1.0",
   "description": "instabox sandboxes (cloud Linux machines for agents) as a Convex component: reactive state, retry-safe create, exec, background jobs, files, public ports, a live desktop link, pause, resume and fork.",
   "license": "Apache-2.0",

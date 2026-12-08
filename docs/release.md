@@ -1,4 +1,4 @@
-# Releasing `@instabox/convex`
+# Releasing `@instabox-sh/convex`
 
 Publish from a maintainer's computer, never from an agent.
 
@@ -21,7 +21,7 @@ submit at https://www.convex.dev/components/submit (public repo + npm package re
 
 | Directory field | Value |
 |---|---|
-| npm package | `@instabox/convex` |
+| npm package | `@instabox-sh/convex` |
 | Repository | https://github.com/InsForge/instabox-convex |
 | Category | Sandboxes |
 | Short description | Give every user, job or agent in your Convex app its own instabox sandbox: a cloud Linux machine that pauses when idle, with reactive state, retry-safe create, exec, background jobs, files, public ports and a live desktop link. |

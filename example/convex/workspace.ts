@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { Instabox } from "@instabox/convex";
+import { Instabox } from "@instabox-sh/convex";
 import { components } from "./_generated/api.js";
 import { action, query } from "./_generated/server.js";
 

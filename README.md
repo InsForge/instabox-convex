@@ -16,14 +16,14 @@ idle and resumes where it left off.
 ## Install
 
 ```sh
-npm install @instabox/convex
+npm install @instabox-sh/convex
 ```
 
 ```ts
 // convex/convex.config.ts
 import { defineApp } from "convex/server";
 import { v } from "convex/values";
-import instabox from "@instabox/convex/convex.config.js";
+import instabox from "@instabox-sh/convex/convex.config.js";
 
 const app = defineApp({ env: { INSTABOX_API_KEY: v.string() } });
 app.use(instabox, { env: { INSTABOX_API_KEY: app.env.INSTABOX_API_KEY } });
@@ -41,7 +41,7 @@ npx convex env set INSTABOX_API_KEY ibk_...
 
 ```ts
 // convex/workspace.ts
-import { Instabox } from "@instabox/convex";
+import { Instabox } from "@instabox-sh/convex";
 import { components } from "./_generated/api";
 import { action, query } from "./_generated/server";
 import { v } from "convex/values";
