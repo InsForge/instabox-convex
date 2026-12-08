@@ -1,13 +1,13 @@
 # Releasing `@instabox-sh/convex`
 
 `.github/workflows/release.yml` publishes from main with no human step, the way the instabox CLI is published.
-Each push to main that changes what the package ships since the last `npm-v*` tag publishes the next version
-and tags its commit `npm-v<version>`. What the package ships: `src` without tests and the test fake,
+Each push to main that changes what the package ships since the last `v*` tag publishes the next version,
+tags its commit `v<version>`, and makes a GitHub release for it. What the package ships: `src` without tests and the test fake,
 `package.json`, the TypeScript configs, the release scripts and the workflow.
 
 The workflow has four jobs, so each credential is in one job that runs only what it needs. `build` tests, builds
 and packs with no credential. `publish` checks the tarball's sha256 and runs `npm publish` on it, with npm
-trusted publishing (no npm token) and provenance. `tag` makes the tag. Nobody publishes from a computer.
+trusted publishing (no npm token) and provenance. `tag` makes the tag and the GitHub release. Nobody publishes from a computer.
 
 ## Versions
 
@@ -20,7 +20,7 @@ package has its own version, and USER_AGENT to match.
 - A prerelease (`0.3.0-rc.1`) is published as written, under the `next` dist-tag.
 - In the pull request that makes a change, add one line for it to `CHANGELOG.md`, under `## Unreleased` and then
   `### Features` or `### Bug Fixes`. End the line with the PR link. After the release, change `Unreleased` to
-  the version heading: `## [0.3.0](https://github.com/InsForge/instabox-convex/compare/npm-v0.2.0...npm-v0.3.0) (date)`,
+  the version heading: `## [0.3.0](https://github.com/InsForge/instabox-convex/compare/v0.2.0...v0.3.0) (date)`,
   with the date in PST, and add the merge commit after each PR link.
 - A README-only change waits for the next release. To publish one now, run the workflow by hand with `force`
   (Actions → npm release → Run workflow).
@@ -48,8 +48,7 @@ npm run e2e                                        # then stop `convex dev` with
 3. After the first publish works: Publishing access → "Require two-factor authentication and disallow tokens",
    so only the workflow can publish.
 
-0.1.0 was published by hand (tag `v0.1.0`). The workflow's tags are `npm-v*`. Its first run finds none and
-publishes.
+0.1.0 was published by hand, and its tag `v0.1.0` and release were made by hand.
 
 ## When a run fails
 
@@ -57,7 +56,7 @@ publishes.
 - `publish` failed (for example, trusted publishing is not set up yet): fix the cause, then re-run the failed
   jobs.
 - `tag` failed after the publish: re-run. The run finds the version npm already has from this commit (npm
-  records the commit) and only makes the tag.
+  records the commit) and only makes the tag and the release.
 
 ## The Convex directory
 

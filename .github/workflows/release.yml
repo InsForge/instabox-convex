@@ -1,6 +1,6 @@
 # Publishes @instabox-sh/convex to npm from main, with no human step, the way the instabox CLI is published
 # (InsForge/instabox, .github/workflows/npm-release.yml): every push to main that changes what the package
-# ships since the last npm-v* tag publishes the next version. The version comes from scripts/next-version.mjs:
+# ships since the last v* tag publishes the next version. The version comes from scripts/next-version.mjs:
 # package.json names a line (0.2.0), and merges ship 0.2.0, 0.2.1, 0.2.2 … on it. Edit package.json to start a
 # new line.
 #
@@ -9,7 +9,7 @@
 # - `build` tests, builds and packs, with no credential, and hands `publish` one tarball and its sha256.
 # - `publish` runs nothing of the repository: it checks the sha256 and runs `npm publish` on the tarball. Only it
 #   gets id-token: write (npm trusted publishing, no NPM_TOKEN) and the `npm` environment (main only).
-# - `tag` makes the npm-v<version> tag, and only it may write to the repository.
+# - `tag` makes the v<version> tag and its GitHub release, and only it may write to the repository.
 #
 # One-time setup (docs/release.md): the `npm` environment, limited to main, and this repository and workflow as
 # the package's trusted publisher on npmjs.com.
@@ -21,7 +21,7 @@ on:
   workflow_dispatch: # re-run a publish that failed, or publish with nothing changed (force)
     inputs:
       force:
-        description: publish even when nothing the package ships has changed since the last npm-v tag
+        description: publish even when nothing the package ships has changed since the last v tag
         type: boolean
         default: false
 
@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
-          fetch-depth: 0 # the npm-v* tags, and the diff since the last one
+          fetch-depth: 0 # the v* tags, and the diff since the last one
           persist-credentials: false
       # What the package is built from. Tests, the test fake and docs are not: a README-only change ships with
       # the next code change (or run this workflow with force).
@@ -55,9 +55,9 @@ jobs:
         env:
           FORCE: ${{ inputs.force }}
         run: |
-          last="$(git describe --tags --match 'npm-v*' --abbrev=0 2>/dev/null || true)"
+          last="$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null || true)"
           if [ -z "$last" ]; then
-            echo "::notice::no npm-v* tag yet: publishing"
+            echo "::notice::no v* tag yet: publishing"
             echo "changed=true" >> "$GITHUB_OUTPUT"
           elif [ "$FORCE" = true ]; then
             echo "::notice::force: publishing with no change since $last"
@@ -212,14 +212,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write # the npm-v<version> tag, nothing else
+      contents: write # the v<version> tag and its GitHub release, nothing else
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       # A lightweight tag, so a published version points at the commit it was built from, and the next run knows
       # what changed since. Already there (a rerun): nothing to do.
       - name: tag the release
         env:
-          TAG: npm-v${{ needs.publish.outputs.version }}
+          TAG: v${{ needs.publish.outputs.version }}
         run: |
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
             echo "::notice::$TAG exists; nothing to do"
@@ -227,3 +227,20 @@ jobs:
           fi
           git tag "$TAG"
           git push origin "$TAG"
+      # The GitHub release: the install line, then GitHub's generated notes (the pull requests since the last
+      # release, and a compare link). A prerelease is not marked latest. Already there (a rerun): nothing to do.
+      - name: make the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.publish.outputs.version }}
+          VERSION: ${{ needs.publish.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::the $TAG release exists; nothing to do"
+            exit 0
+          fi
+          kind=--latest
+          case "$VERSION" in *-*) kind=--prerelease ;; esac
+          printf '```sh\nnpm install @instabox-sh/convex@%s\n```\n' "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag --title "$TAG" --generate-notes "$kind" --notes-file "$RUNNER_TEMP/notes.md"
