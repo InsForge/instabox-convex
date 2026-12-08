@@ -125,4 +125,18 @@ describe("slots", () => {
     expect(fake.created).toEqual(["u1/main"]);
     expect((await slots()).map((row) => row.ownerId)).toEqual(["u1"]);
   });
+  test("the sweep leaves a sandbox an agent tool has leased, and deletes it once the lease ends", async () => {
+    const { t, slot, slots } = setup();
+    const id = await slot("u1", "main", Date.now() - MINUTE);
+    await t.run(async (ctx) => await ctx.db.patch(id, { leasedUntil: Date.now() + MINUTE }));
+
+    await t.action(internal.slots.sweep, {});
+    expect(fake.destroyed).toEqual([]);
+    expect(await slots()).toHaveLength(1);
+
+    await t.run(async (ctx) => await ctx.db.patch(id, { leasedUntil: Date.now() - 1 }));
+    await t.action(internal.slots.sweep, {});
+    expect(fake.destroyed).toEqual(["u1/main"]);
+    expect(await slots()).toEqual([]);
+  });
 });

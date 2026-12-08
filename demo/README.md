@@ -70,8 +70,9 @@ The page is meant to be public, so the backend limits what a visitor can do:
   create, so visitors who arrive at the same moment cannot pass the cap together. A slot counts until its sandbox
   is deleted, so a late or failed sweep cannot let more in.
 - Each visitor has one sandbox. The agent's tools work only on it: before each tool call, the agent checks that the
-  sandbox's slot is still the one the request started with. Tools stop 2 minutes before the 10 minutes end, so
-  the sweep cannot delete the sandbox while a tool waits for it (a tool that found none would create one).
+  sandbox's slot is still the one the request started with, and leases it for 3 minutes. The sweep skips a
+  leased slot, so it cannot delete the sandbox while a tool runs (a tool that found none would create one that
+  no slot counts). No tool starts in the last 2 minutes, so a slot is held at most 1 minute past its 10.
 - The agent takes 20 requests per visitor (the `usage` table; a new sandbox does not reset it), each up to 12
   tool calls, counted one by one. A command it runs can take 60 seconds.
 - A terminal command can be 2,000 characters and run 30 seconds. The page gets the last 20,000 characters of its

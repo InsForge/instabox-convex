@@ -14,6 +14,8 @@ export default defineSchema({
     expiresAt: v.number(),
     /** Set while a caller deletes this row's sandbox (slots.ts, claim): when it started. */
     releasing: v.optional(v.number()),
+    /** An agent tool is using the sandbox until then (agent.ts, lease): nobody may delete it before. */
+    leasedUntil: v.optional(v.number()),
   })
     .index("by_owner_key", ["ownerId", "key"])
     .index("by_expiry", ["expiresAt"]),

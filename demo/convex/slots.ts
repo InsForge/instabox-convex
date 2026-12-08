@@ -6,6 +6,8 @@
 // - A key has at most one slot row. A new row is made only when there is none.
 // - Whoever deletes a sandbox (the sweep, or a replacement) first claims its row by ID. One
 //   claim at a time; a stale reader finds the row gone or claimed and does nothing.
+// - An agent tool leases the row while it runs (agent.ts). A leased row cannot be claimed, so the sandbox is not
+//   deleted under the tool, which would otherwise create a new one that no row counts.
 // - The row is removed only after the delete succeeds. Until then it counts toward the cap, and no new
 //   sandbox can start under its key.
 import { ConvexError, v } from "convex/values";
@@ -53,7 +55,10 @@ export const take = internalMutation({
   },
 });
 
-/** Claim a row for deleting its sandbox. Null: the row is gone, or someone else is deleting it. */
+/**
+ * Claim a row for deleting its sandbox. Null: the row is gone, someone else is deleting it, or an agent tool is
+ * using it (the sweep tries again in a minute).
+ */
 export const claim = internalMutation({
   args: { id: slotId },
   returns: v.union(v.object({ ownerId: v.string(), key: v.string() }), v.null()),
@@ -61,6 +66,7 @@ export const claim = internalMutation({
     const slot = await ctx.db.get(args.id);
     const now = Date.now();
     if (!slot || (slot.releasing !== undefined && now - slot.releasing < CLAIM_STALE_MS)) return null;
+    if (slot.leasedUntil !== undefined && slot.leasedUntil > now) return null;
     await ctx.db.patch(args.id, { releasing: now });
     return { ownerId: slot.ownerId, key: slot.key };
   },

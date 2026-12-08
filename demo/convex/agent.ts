@@ -19,10 +19,12 @@ const MAX_TOOL_CALLS = 12;
 const COMMAND_TIMEOUT_SECONDS = 60;
 // A tool may wait this long for a paused sandbox to be ready (the component's default is 120).
 const READY_TIMEOUT_SECONDS = 60;
-// Tools stop this long before the sandbox's 10 minutes end. Only an expired slot is deleted (by the sweep, or
-// by a replacement), so a tool that passed the check cannot have its sandbox deleted while it waits for it.
-// Without this, the tool would create a new sandbox under the key that no slot counts.
+// No tool starts in the sandbox's last 2 minutes, so a request does not start what the sweep cuts off.
 const TOOL_MARGIN_MS = 2 * 60_000;
+// Each tool leases its slot for this long: the ready wait, the command, and room to spare. A leased slot cannot
+// be claimed, so the sweep cannot delete the sandbox while a tool runs; if it could, the tool would create a new
+// one that no slot counts. With the margin above, a slot is held at most 1 minute past its 10.
+const TOOL_LEASE_MS = 3 * 60_000;
 
 const SYSTEM = `You work in the user's InstaBox sandbox, a Linux VM in the cloud. The user watches its desktop next to this chat.
 
@@ -124,7 +126,7 @@ export const run = internalAction({
         readyTimeoutSeconds: READY_TIMEOUT_SECONDS,
       }),
       MAX_TOOL_CALLS,
-      () => ctx.runQuery(internal.agent.usable, { id, slotId }),
+      () => ctx.runMutation(internal.agent.lease, { id, slotId }),
     );
     try {
       const result = await generateText({
@@ -197,8 +199,11 @@ export function limitTools(tools: ToolSet, max: number, check: () => Promise<str
   return { tools: limited, stopped: () => reason };
 }
 
-/** Whether a tool of this request may run now. Null: yes. Otherwise why not. */
-export const usable = internalQuery({
+/**
+ * Before a tool of this request runs: check that it may, and lease the request's slot for the tool's run. Null:
+ * it may run. Otherwise why not. A mutation, so it and a claim of the slot (slots.ts) cannot both succeed.
+ */
+export const lease = internalMutation({
   args: { id: v.id("turns"), slotId: v.id("slots") },
   returns: v.union(v.string(), v.null()),
   handler: async (ctx, { id, slotId }) => {
@@ -206,7 +211,10 @@ export const usable = internalQuery({
     if (!turn || turn.state !== "running") return "The request was stopped.";
     const slot = await ctx.db.get(slotId);
     if (!slot || slot.releasing !== undefined) return "The sandbox of this request is gone.";
-    if (slot.expiresAt - Date.now() < TOOL_MARGIN_MS) return "The sandbox's 10 minutes are almost over.";
+    const now = Date.now();
+    if (slot.expiresAt - now < TOOL_MARGIN_MS) return "The sandbox's 10 minutes are almost over.";
+    // Parallel tools each lease; the latest end wins.
+    await ctx.db.patch(slotId, { leasedUntil: Math.max(slot.leasedUntil ?? 0, now + TOOL_LEASE_MS) });
     return null;
   },
 });

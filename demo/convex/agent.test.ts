@@ -52,21 +52,24 @@ describe("agent requests", () => {
     expect(await t.run(async (ctx) => await ctx.db.query("usage").collect())).toEqual([]);
   });
 
-  test("a tool does not run once its slot is about to end or replaced", async () => {
+  test("a tool leases its slot, and does not run once the slot is about to end or replaced", async () => {
     const { t, slot } = setup();
     const slotId = await slot("u1", Date.now() + 10 * MINUTE);
     const id = await t.run(
       async (ctx) => await ctx.db.insert("turns", { ownerId: "u1", prompt: "ls", steps: [], state: "running" }),
     );
-    expect(await t.query(internal.agent.usable, { id, slotId })).toBeNull();
+    expect(await t.mutation(internal.agent.lease, { id, slotId })).toBeNull();
+    // The sweep cannot claim the slot while the tool runs (slots.test.ts).
+    const leased = await t.run(async (ctx) => await ctx.db.get(slotId));
+    expect(leased?.leasedUntil).toBeGreaterThan(Date.now() + 2 * MINUTE);
 
     await t.run(async (ctx) => await ctx.db.patch(slotId, { expiresAt: Date.now() + MINUTE }));
-    expect(await t.query(internal.agent.usable, { id, slotId })).toMatch(/almost over/);
+    expect(await t.mutation(internal.agent.lease, { id, slotId })).toMatch(/almost over/);
 
     // The sweep deleted the slot and the visitor started again: the request's sandbox is not the new one.
     await t.run(async (ctx) => await ctx.db.delete(slotId));
     await slot("u1", Date.now() + 10 * MINUTE);
-    expect(await t.query(internal.agent.usable, { id, slotId })).toMatch(/gone/);
+    expect(await t.mutation(internal.agent.lease, { id, slotId })).toMatch(/gone/);
   });
 });
 
