@@ -7,7 +7,7 @@ tags its commit `v<version>`, and makes a GitHub release for it. What the packag
 
 The workflow has four jobs, so each credential is in one job that runs only what it needs. `build` tests, builds
 and packs with no credential. `publish` checks the tarball's sha256 and runs `npm publish` on it, with npm
-trusted publishing (no npm token) and provenance. `tag` makes the tag. Nobody publishes from a computer.
+trusted publishing (no npm token) and provenance. `tag` makes the tag and the GitHub release. Nobody publishes from a computer.
 
 ## Versions
 
@@ -56,7 +56,7 @@ npm run e2e                                        # then stop `convex dev` with
 - `publish` failed (for example, trusted publishing is not set up yet): fix the cause, then re-run the failed
   jobs.
 - `tag` failed after the publish: re-run. The run finds the version npm already has from this commit (npm
-  records the commit) and only makes the tag.
+  records the commit) and only makes the tag and the release.
 
 ## The Convex directory
 
