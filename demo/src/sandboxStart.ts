@@ -24,16 +24,18 @@ export class SandboxStarter {
   ) {}
 
   /** Call whenever the reactive sandbox query result changes (undefined = loading, null = no sandbox). */
-  update(sandbox: unknown) {
+  update(sandbox: { state?: string } | null | undefined) {
     this.active = true;
     const hasSandbox = sandbox === undefined ? undefined : sandbox !== null;
     this.hasSandbox = hasSandbox;
     if (hasSandbox === false) {
       this.maybeStart();
-    } else if (hasSandbox === true && this.retryTimer !== undefined) {
-      // A sandbox appeared on its own while waiting to retry.
+    } else if (sandbox != null && sandbox.state !== "creating") {
+      // A real sandbox exists (not a transient failed-create row): cancel any pending retry and reset budget.
       clearTimeout(this.retryTimer);
       this.retryTimer = undefined;
+      this.retries = 0;
+      this.exhausted = false;
     }
   }
 

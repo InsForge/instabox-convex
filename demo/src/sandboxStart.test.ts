@@ -65,6 +65,25 @@ describe("SandboxStarter", () => {
     expect(calls).toHaveLength(MAX_START_RETRIES + 1);
   });
 
+  test("a delayed creating -> null flip after rejection does not cancel backoff", async () => {
+    const { starter, calls } = setup();
+    starter.update(null);
+    expect(calls).toHaveLength(1);
+
+    calls[0].reject(new Error("instabox API 503"));
+    await settle();
+
+    // Stale `creating` row arrives after rejection, then disappears back to null.
+    starter.update({ state: "creating" });
+    starter.update(null);
+    expect(calls).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(START_RETRY_MS - 1);
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(2);
+  });
+
   test("manual retry resets budget and clears error", async () => {
     const { starter, calls, error } = setup();
     starter.update(null);
@@ -78,9 +97,18 @@ describe("SandboxStarter", () => {
     starter.retry();
     expect(error()).toBeNull();
     expect(calls).toHaveLength(MAX_START_RETRIES + 2);
-    calls.at(-1)!.resolve();
-    await settle();
-    expect(error()).toBeNull();
+
+    // Reject the retried sequence to verify a full fresh retry budget is consumed before exhausting again.
+    for (let i = 0; i <= MAX_START_RETRIES; i++) {
+      calls.at(-1)!.reject(new Error("still down"));
+      await settle();
+      if (i < MAX_START_RETRIES) {
+        expect(error()).toBeNull();
+        await vi.advanceTimersByTimeAsync(START_RETRY_MS);
+      }
+    }
+    expect(error()).toBe("still down");
+    expect(calls).toHaveLength((MAX_START_RETRIES + 1) * 2);
   });
 
   test("dispose cancels pending retry timers and ignores late rejections", async () => {
@@ -93,6 +121,16 @@ describe("SandboxStarter", () => {
     await vi.advanceTimersByTimeAsync(START_RETRY_MS * 5);
     expect(calls).toHaveLength(1);
     expect(error()).toBeNull();
+
+    // Disposing while an attempt is still in flight must suppress late rejection error and retry scheduling.
+    const second = setup();
+    second.starter.update(null);
+    second.starter.dispose();
+    second.calls[0].reject(new Error("late boom"));
+    await settle();
+    await vi.advanceTimersByTimeAsync(START_RETRY_MS * 5);
+    expect(second.calls).toHaveLength(1);
+    expect(second.error()).toBeNull();
   });
 
   test("StrictMode mount/dispose/remount sends one start call", async () => {
