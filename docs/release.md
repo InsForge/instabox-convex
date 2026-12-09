@@ -69,6 +69,7 @@ submit at https://www.convex.dev/components/submit (public repo + npm package re
 | Repository | https://github.com/InsForge/instabox-convex |
 | Category | Sandboxes |
 | Thumbnail (1536x864) | [`docs/convex-directory-thumbnail.png`](convex-directory-thumbnail.png) |
+| Logo (1:1 SVG) | [`docs/convex-directory-logo.svg`](convex-directory-logo.svg) (square dark tile, legible on Convex's light cards; do not use `demo/public/instabox-logo.svg`, which is white on transparent for the dark demo header) |
 | Short description | Give every user, job or agent in your Convex app its own instabox sandbox, a cloud Linux machine that pauses when idle. Run commands, move files and open ports from Convex actions, and follow each sandbox's state in a reactive Convex table. |
 
 The directory page shows the part of `README.md` between the
