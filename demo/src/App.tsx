@@ -4,6 +4,7 @@ import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../convex/_generated/api";
+import { DesktopLink, type DesktopLinkState } from "./desktopLink";
 
 type Sandbox = NonNullable<FunctionReturnType<typeof api.box.mine>>;
 type Turn = FunctionReturnType<typeof api.agent.turns>[number];
@@ -479,29 +480,26 @@ function Desktop(props: {
   onLink: () => void;
 }) {
   const desktop = useAction(api.box.desktop);
-  const [link, setLink] = useState<{ id: string; url: string } | null>(null);
-  const [linkError, setLinkError] = useState<string | null>(null);
-  const [linkAttempt, setLinkAttempt] = useState(0);
-  const asking = useRef(false);
   const now = useNow();
   const { sandbox } = props;
   const id = sandbox?.sandboxId;
   const ready = sandbox?.state === "ready";
 
-  // A paused desktop drops its connection: ask for a new link once it is ready again.
-  useEffect(() => {
-    if (!ready) setLink(null);
-  }, [ready]);
-  useEffect(() => {
-    if (!ready || !id || (link && link.id === id) || asking.current) return;
-    asking.current = true;
-    setLinkError(null);
-    props.onLink();
-    desktop({})
-      .then((result) => setLink({ id, url: result.url }))
-      .catch((error) => setLinkError(message(error)))
-      .finally(() => (asking.current = false));
-  }, [ready, id, link, desktop, linkAttempt]);
+  // The link follows the sandbox: asked for when it is ready, dropped when it is not, refreshed before it expires.
+  const [link, setLink] = useState<DesktopLinkState>({ url: null, error: null });
+  const latest = useRef({ desktop, onLink: props.onLink });
+  latest.current = { desktop, onLink: props.onLink };
+  const keeper = useRef<DesktopLink | null>(null);
+  keeper.current ??= new DesktopLink(
+    () => {
+      latest.current.onLink();
+      return latest.current.desktop({});
+    },
+    setLink,
+    message,
+  );
+  useEffect(() => keeper.current?.update(id, ready), [id, ready]);
+  useEffect(() => () => keeper.current?.dispose(), []);
 
   const state = sandbox?.state;
   let overlay: ReactNode = null;
@@ -549,22 +547,19 @@ function Desktop(props: {
     );
   } else if (state === "error") {
     overlay = <p>{sandbox.lastError ?? "The sandbox is in error."}</p>;
-  } else if (linkError) {
+  } else if (link.error) {
     overlay = (
       <>
-        <p>{linkError}</p>
+        <p>{link.error}</p>
         <button
           className="ghost"
-          onClick={() => {
-            setLinkError(null);
-            setLinkAttempt((n) => n + 1);
-          }}
+          onClick={() => keeper.current?.retry()}
         >
           Try again
         </button>
       </>
     );
-  } else if (!link) {
+  } else if (!link.url) {
     overlay = (
       <p>
         <Spinner /> Opening the desktop…
@@ -574,8 +569,9 @@ function Desktop(props: {
 
   return (
     <div className="screen">
-      {link && ready && (
-        <iframe src={link.url} title="The sandbox's desktop" allow="clipboard-read; clipboard-write; fullscreen" />
+      {link.url && ready && (
+        // The viewer reads its token once, so a new link loads the iframe again.
+        <iframe key={link.url} src={link.url} title="The sandbox's desktop" allow="clipboard-read; clipboard-write; fullscreen" />
       )}
       {overlay && <div className="overlay">{overlay}</div>}
     </div>

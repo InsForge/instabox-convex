@@ -25,6 +25,10 @@ const TOOL_MARGIN_MS = 2 * 60_000;
 // be claimed, so the sweep cannot delete the sandbox while a tool runs; if it could, the tool would create a new
 // one that no slot counts. With the margin above, a slot is held at most 1 minute past its 10.
 const TOOL_LEASE_MS = 3 * 60_000;
+// Convex stops an action after 10 minutes. A request still running after this was cut off (the action died or
+// timed out before it could say so): it is marked failed, so the visitor can ask again.
+const TURN_TIMEOUT_MS = 11 * 60_000;
+const CUT_OFF = "The agent stopped before it finished.";
 
 const SYSTEM = `You work in the user's InstaBox sandbox, a Linux VM in the cloud. The user watches its desktop next to this chat.
 
@@ -97,6 +101,7 @@ export const ask = mutation({
     else await ctx.db.insert("usage", { ownerId, requests: 1 });
     const id = await ctx.db.insert("turns", { ownerId, prompt, steps: [], state: "running" });
     await ctx.scheduler.runAfter(0, internal.agent.run, { id, slotId: slot._id });
+    await ctx.scheduler.runAfter(TURN_TIMEOUT_MS, internal.agent.finish, { id, error: CUT_OFF });
     return id;
   },
 });
@@ -104,31 +109,29 @@ export const ask = mutation({
 export const run = internalAction({
   args: { id: v.id("turns"), slotId: v.id("slots") },
   handler: async (ctx, { id, slotId }) => {
-    const { turn, earlier } = await ctx.runQuery(internal.agent.load, { id });
-    if (!turn || turn.state !== "running") return;
-    const model = languageModel();
-    if (!model) {
-      await ctx.runMutation(internal.agent.finish, { id, error: "The demo has no model key." });
-      return;
-    }
-    const messages: ModelMessage[] = [];
-    for (const before of earlier) {
-      messages.push({ role: "user", content: before.prompt });
-      messages.push({ role: "assistant", content: before.reply ?? "I could not finish that." });
-    }
-    messages.push({ role: "user", content: turn.prompt });
-    const limited = limitTools(
-      createAiSdkTools(instabox, ctx, {
-        ownerId: turn.ownerId,
-        key: "main",
-        create: options,
-        commandTimeoutSeconds: COMMAND_TIMEOUT_SECONDS,
-        readyTimeoutSeconds: READY_TIMEOUT_SECONDS,
-      }),
-      MAX_TOOL_CALLS,
-      () => ctx.runMutation(internal.agent.lease, { id, slotId }),
-    );
+    // Every way out of here finishes the turn; finish() on a turn that has ended does nothing.
     try {
+      const { turn, earlier } = await ctx.runQuery(internal.agent.load, { id });
+      if (!turn || turn.state !== "running") return;
+      const model = languageModel();
+      if (!model) throw new Error("The demo has no model key.");
+      const messages: ModelMessage[] = [];
+      for (const before of earlier) {
+        messages.push({ role: "user", content: before.prompt });
+        messages.push({ role: "assistant", content: before.reply ?? "I could not finish that." });
+      }
+      messages.push({ role: "user", content: turn.prompt });
+      const limited = limitTools(
+        createAiSdkTools(instabox, ctx, {
+          ownerId: turn.ownerId,
+          key: "main",
+          create: options,
+          commandTimeoutSeconds: COMMAND_TIMEOUT_SECONDS,
+          readyTimeoutSeconds: READY_TIMEOUT_SECONDS,
+        }),
+        MAX_TOOL_CALLS,
+        () => ctx.runMutation(internal.agent.lease, { id, slotId }),
+      );
       const result = await generateText({
         model,
         system: SYSTEM,
@@ -249,7 +252,7 @@ export const step = internalMutation({
   args: { id: v.id("turns"), callId: v.string(), tool: v.string(), detail: v.string(), state: stepState },
   handler: async (ctx, { id, ...step }) => {
     const turn = await ctx.db.get(id);
-    if (!turn) return;
+    if (!turn || turn.state !== "running") return;
     const others = turn.steps.filter((existing) => existing.callId !== step.callId);
     const at = turn.steps.findIndex((existing) => existing.callId === step.callId);
     const steps = at === -1 ? [...others, step] : turn.steps.map((existing, i) => (i === at ? step : existing));
@@ -257,11 +260,12 @@ export const step = internalMutation({
   },
 });
 
+/** End a running turn: with the reply, or with why it failed. A turn that has ended stays as it is. */
 export const finish = internalMutation({
   args: { id: v.id("turns"), reply: v.optional(v.string()), error: v.optional(v.string()) },
   handler: async (ctx, { id, reply, error }) => {
     const turn = await ctx.db.get(id);
-    if (!turn) return;
+    if (!turn || turn.state !== "running") return;
     const steps = turn.steps.map((existing) =>
       existing.state === "running" ? { ...existing, state: "failed" as const } : existing,
     );
