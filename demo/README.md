@@ -52,13 +52,14 @@ With neither model key, the page has no Agent tab. The terminal and the desktop 
 | File | What it does |
 | --- | --- |
 | `convex/agent.ts` | The agent: a model with `createAiSdkTools`, writing each tool call to the `turns` table. |
-| `convex/agent.test.ts` | Tests for the request limit, the tool-call limit and the slot check. |
+| `convex/agent.test.ts` | Tests for the request limit, the tool-call limit, the slot check and a cut-off request. |
 | `convex/box.ts` | Start, run a command, desktop link, pause and resume. Each takes the visitor from `ctx.auth`. |
 | `convex/slots.ts` | The limits: a slot per sandbox, the cap, and the sweep that deletes expired sandboxes. |
 | `convex/slots.test.ts` | Tests for the cap and the sweep. `npm test` runs them with the component faked. |
 | `convex/crons.ts` | Runs the sweep every minute. |
 | `convex/auth.ts`, `http.ts`, `auth.config.ts` | Convex Auth with anonymous sign-in. |
 | `src/App.tsx` | The page. |
+| `src/desktopLink.ts`, `desktopLink.test.ts` | The desktop iframe's link: dropped on a pause, refreshed before it expires. |
 
 ## Limits
 
@@ -74,7 +75,8 @@ The page is meant to be public, so the backend limits what a visitor can do:
   leased slot, so it cannot delete the sandbox while a tool runs (a tool that found none would create one that
   no slot counts). No tool starts in the last 2 minutes, so a slot is held at most 1 minute past its 10.
 - The agent takes 20 requests per visitor (the `usage` table; a new sandbox does not reset it), each up to 12
-  tool calls, counted one by one. A command it runs can take 60 seconds.
+  tool calls, counted one by one. A command it runs can take 60 seconds. A request still running after 11
+  minutes (Convex stops an action at 10) is marked failed, so the visitor can ask again.
 - A terminal command can be 2,000 characters and run 30 seconds. The page gets the last 20,000 characters of its
   output.
 - A sandbox pauses after 5 idle minutes, the least instabox allows.

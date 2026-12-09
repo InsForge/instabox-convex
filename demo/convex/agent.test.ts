@@ -44,6 +44,39 @@ describe("agent requests", () => {
     await expect(visitor("u1").mutation(api.agent.ask, { prompt: "ls" })).rejects.toThrow(/20 requests/);
   });
 
+  test("a request the action never finished ends on its own after 11 minutes", async () => {
+    const { t, visitor, slot } = setup();
+    await slot("u1", Date.now() + 10 * MINUTE);
+    const id = await visitor("u1").mutation(api.agent.ask, { prompt: "ls" });
+
+    const scheduled = await t.run(async (ctx) => await ctx.db.system.query("_scheduled_functions").collect());
+    const cutOff = scheduled.find((job) => job.name.endsWith("finish"));
+    expect(cutOff?.args).toEqual([{ id, error: "The agent stopped before it finished." }]);
+    expect(cutOff?.scheduledTime).toBe(Date.now() + 11 * MINUTE);
+
+    // What that job does: a turn still running is marked failed, with its running steps.
+    await t.run(async (ctx) =>
+      ctx.db.patch(id, { steps: [{ callId: "c1", tool: "runCommand", detail: "sleep 900", state: "running" }] }),
+    );
+    await t.mutation(internal.agent.finish, { id, error: "The agent stopped before it finished." });
+    const turn = await t.run(async (ctx) => await ctx.db.get(id));
+    expect(turn?.state).toBe("failed");
+    expect(turn?.steps[0].state).toBe("failed");
+  });
+
+  test("a turn that has ended stays as it is", async () => {
+    const { t } = setup();
+    const id = await t.run(
+      async (ctx) =>
+        await ctx.db.insert("turns", { ownerId: "u1", prompt: "ls", steps: [], state: "done", reply: "Three files." }),
+    );
+    await t.mutation(internal.agent.finish, { id, error: "The agent stopped before it finished." });
+    await t.mutation(internal.agent.step, { id, callId: "late", tool: "runCommand", detail: "ls", state: "done" });
+    const turn = await t.run(async (ctx) => await ctx.db.get(id));
+    expect(turn).toMatchObject({ state: "done", reply: "Three files.", steps: [] });
+    expect(turn?.error).toBeUndefined();
+  });
+
   test("a request is refused when the sandbox ends in under 2 minutes", async () => {
     const { t, visitor, slot } = setup();
     await slot("u1", Date.now() + MINUTE);
