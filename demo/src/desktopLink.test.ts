@@ -1,15 +1,27 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { DesktopLink, type DesktopLinkState, REFRESH_BEFORE_MS, RETRY_MS } from "./desktopLink";
+import {
+  DesktopLink,
+  type DesktopLinkState,
+  MIN_WAIT_MS,
+  REFRESH_BEFORE_MS,
+  RETRY_MS,
+  refreshWait,
+} from "./desktopLink";
 
 const MINUTE = 60_000;
 
 /** A fake desktopLink action: each call waits until the test answers it. */
 function setup() {
-  const calls: { resolve: (url: string, ttlMs?: number) => void; reject: (error: Error) => void }[] = [];
+  const calls: {
+    resolve: (url: string, ttlMs?: number) => void;
+    answer: (link: { url: string; expiresAt: string }) => void;
+    reject: (error: Error) => void;
+  }[] = [];
   const fetch = () =>
     new Promise<{ url: string; expiresAt: string }>((resolve, reject) => {
       calls.push({
         resolve: (url, ttlMs = 60 * MINUTE) => resolve({ url, expiresAt: new Date(Date.now() + ttlMs).toISOString() }),
+        answer: resolve,
         reject,
       });
     });
@@ -65,7 +77,7 @@ describe("DesktopLink", () => {
     link.update("s1", true);
     calls[0].resolve("first", 2 * MINUTE);
     await settle();
-    await vi.advanceTimersByTimeAsync(MINUTE);
+    await vi.advanceTimersByTimeAsync(2 * MINUTE - REFRESH_BEFORE_MS);
     calls[1].reject(new Error("instabox API 503"));
     await settle();
     expect(state()).toEqual({ url: "first", error: null });
@@ -86,6 +98,39 @@ describe("DesktopLink", () => {
     calls[1].resolve("first");
     await settle();
     expect(state()).toEqual({ url: "first", error: null });
+  });
+
+  test("a short link is refreshed before it expires, and a link with no valid expiry after RETRY_MS", async () => {
+    const now = Date.parse("2026-12-09T00:00:00Z");
+    expect(refreshWait(new Date(now + 60 * MINUTE).toISOString(), now)).toBe(59 * MINUTE);
+    expect(refreshWait(new Date(now + 20_000).toISOString(), now)).toBe(10_000);
+    expect(refreshWait(new Date(now - MINUTE).toISOString(), now)).toBe(MIN_WAIT_MS);
+    expect(refreshWait("not a time", now)).toBe(RETRY_MS);
+
+    const { link, calls } = setup();
+    link.update("s1", true);
+    calls[0].answer({ url: "first", expiresAt: "not a time" });
+    await settle();
+    expect(calls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(RETRY_MS);
+    expect(calls).toHaveLength(2);
+  });
+
+  test("React running the effects twice (StrictMode) asks for one link, and refreshes keep going", async () => {
+    const { link, calls, state } = setup();
+    link.update("s1", true);
+    link.dispose();
+    link.update("s1", true);
+    expect(calls).toHaveLength(1);
+    calls[0].resolve("first", 10 * MINUTE);
+    await settle();
+    expect(state().url).toBe("first");
+
+    // The same with a link already shown: the refresh timer starts again.
+    link.dispose();
+    link.update("s1", true);
+    await vi.advanceTimersByTimeAsync(10 * MINUTE - REFRESH_BEFORE_MS);
+    expect(calls).toHaveLength(2);
   });
 
   test("nothing is asked for after dispose", async () => {

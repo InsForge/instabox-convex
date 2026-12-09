@@ -59,7 +59,7 @@ With neither model key, the page has no Agent tab. The terminal and the desktop 
 | `convex/crons.ts` | Runs the sweep every minute. |
 | `convex/auth.ts`, `http.ts`, `auth.config.ts` | Convex Auth with anonymous sign-in. |
 | `src/App.tsx` | The page. |
-| `src/desktopLink.ts`, `desktopLink.test.ts` | The desktop iframe's link: dropped on a pause, refreshed before it expires. |
+| `src/desktopLink.ts`, `src/desktopLink.test.ts` | The desktop iframe's link: dropped on a pause, refreshed before it expires. |
 
 ## Limits
 

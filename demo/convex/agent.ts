@@ -109,10 +109,10 @@ export const ask = mutation({
 export const run = internalAction({
   args: { id: v.id("turns"), slotId: v.id("slots") },
   handler: async (ctx, { id, slotId }) => {
-    const { turn, earlier } = await ctx.runQuery(internal.agent.load, { id });
-    if (!turn || turn.state !== "running") return;
-    // Every way out of here finishes the turn; finish() after a later one does nothing.
+    // Every way out of here finishes the turn; finish() on a turn that has ended does nothing.
     try {
+      const { turn, earlier } = await ctx.runQuery(internal.agent.load, { id });
+      if (!turn || turn.state !== "running") return;
       const model = languageModel();
       if (!model) throw new Error("The demo has no model key.");
       const messages: ModelMessage[] = [];

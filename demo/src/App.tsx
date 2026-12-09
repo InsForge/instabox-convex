@@ -570,7 +570,8 @@ function Desktop(props: {
   return (
     <div className="screen">
       {link.url && ready && (
-        <iframe src={link.url} title="The sandbox's desktop" allow="clipboard-read; clipboard-write; fullscreen" />
+        // The viewer reads its token once, so a new link loads the iframe again.
+        <iframe key={link.url} src={link.url} title="The sandbox's desktop" allow="clipboard-read; clipboard-write; fullscreen" />
       )}
       {overlay && <div className="overlay">{overlay}</div>}
     </div>
