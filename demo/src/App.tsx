@@ -5,6 +5,7 @@ import { ConvexError } from "convex/values";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { api } from "../convex/_generated/api";
 import { DesktopLink, type DesktopLinkState } from "./desktopLink";
+import { SandboxStarter } from "./sandboxStart";
 
 type Sandbox = NonNullable<FunctionReturnType<typeof api.box.mine>>;
 type Turn = FunctionReturnType<typeof api.agent.turns>[number];
@@ -12,8 +13,6 @@ type Result = FunctionReturnType<typeof api.box.run>;
 
 const DEFAULT_PROMPT = "Inspect /data/home, tell me what files are available, and open AGENTS.md on the desktop.";
 const INSTALL = "npm install @instabox-sh/convex";
-const MAX_START_RETRIES = 5;
-const START_RETRY_MS = 3_000;
 
 // The component method behind each agent tool, and the argument shown with it.
 const METHODS: Record<string, { method: string; field: string }> = {
@@ -85,27 +84,18 @@ export function App() {
   const [lastCall, setLastCall] = useState<Call>({ method: "create" });
 
   // The sandbox starts on its own: one per visitor, deleted after 10 minutes. A start can fail for a moment (the
-  // last slot is still being released), so it tries again on its own a few times before it shows the error.
-  const starting = useRef(false);
-  const retries = useRef(0);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    if (sandbox !== null || starting.current) return;
-    starting.current = true;
-    setStartError(null);
-    setLastCall({ method: "create" });
-    start({})
-      .then(() => (retries.current = 0))
-      .catch((error) => {
-        if (retries.current < MAX_START_RETRIES) {
-          retries.current += 1;
-          setTimeout(() => setAttempt((n) => n + 1), START_RETRY_MS);
-        } else {
-          setStartError(message(error));
-        }
-      })
-      .finally(() => (starting.current = false));
-  }, [sandbox, start, attempt]);
+  // last slot is still being released), so SandboxStarter retries with backoff up to MAX_START_RETRIES times.
+  const latestStart = useRef(start);
+  latestStart.current = start;
+  const starter = useRef<SandboxStarter | null>(null);
+  starter.current ??= new SandboxStarter(
+    () => latestStart.current({}),
+    setStartError,
+    () => setLastCall({ method: "create" }),
+    message,
+  );
+  useEffect(() => starter.current?.update(sandbox), [sandbox]);
+  useEffect(() => () => starter.current?.dispose(), []);
 
   // An idle sandbox pauses on its own. Read its state again when the visitor comes back to the page.
   useEffect(() => {
@@ -205,10 +195,7 @@ export function App() {
               <Desktop
                 sandbox={sandbox}
                 error={startError}
-                onRetry={() => {
-                  retries.current = 0;
-                  setAttempt((n) => n + 1);
-                }}
+                onRetry={() => starter.current?.retry()}
                 pending={pending}
                 onResume={() => transition("resume")}
                 onLink={() => setLastCall({ method: "desktopLink", args: "viewOnly: false" })}
