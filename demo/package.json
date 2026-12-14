@@ -15,7 +15,7 @@
     "@ai-sdk/anthropic": "^4.0.116",
     "@ai-sdk/openai": "^4.0.131",
     "@auth/core": "0.41.3",
-    "@convex-dev/auth": "0.0.98",
+    "@convex-dev/auth": "0.0.100",
     "@instabox-sh/convex": "^0.2.1",
     "ai": "^7.1.2",
     "convex": "^1.51.1",
